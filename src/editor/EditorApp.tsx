@@ -32,6 +32,7 @@ import {
 } from "../types/capture";
 import {
   DEFAULT_SETTINGS,
+  isValidThemeMode,
   isValidToolType,
   type AppSettings,
 } from "../types/settings";
@@ -102,6 +103,25 @@ export const EditorApp: React.FC = () => {
   const activeCaptureIdRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const closeAfterCopyTimerRef = useRef<number | null>(null);
+
+  // Apply Light / Dark / System theme to document root dynamically.
+  useEffect(() => {
+    const mode = isValidThemeMode(settings.theme) ? settings.theme : "dark";
+    const root = document.documentElement;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const syncClass = () => {
+      const useDark = mode === "dark" || (mode === "system" && media.matches);
+      root.classList.toggle("dark", useDark);
+    };
+
+    syncClass();
+    if (mode === "system") {
+      media.addEventListener("change", syncClass);
+      return () => media.removeEventListener("change", syncClass);
+    }
+    return undefined;
+  }, [settings.theme]);
 
   const showToast = useCallback(
     (text: string, variant: "success" | "error" = "success") => {
@@ -657,7 +677,7 @@ export const EditorApp: React.FC = () => {
     : null;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0f1117] text-zinc-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#0f1117] dark:text-zinc-100">
       <Toolbar
         showSidebar={settings.showSidebar}
         onToggleSidebar={() =>
@@ -693,7 +713,7 @@ export const EditorApp: React.FC = () => {
         dimensionsLabel={dimensionsLabel}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {settings.showSidebar && (
           <HistorySidebar
             items={historyItems}
@@ -702,6 +722,7 @@ export const EditorApp: React.FC = () => {
             onCopyItem={(filename) => void handleCopyHistoryItem(filename)}
             onDeleteItem={(filename) => void handleDeleteHistoryItem(filename)}
             onOpenFolder={handleOpenFolder}
+            onCloseOverlay={() => patchSettings({ showSidebar: false })}
           />
         )}
 
@@ -724,11 +745,11 @@ export const EditorApp: React.FC = () => {
             onEditingTextChange={setIsEditingText}
           />
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-zinc-500">
-            <p className="text-sm font-medium text-zinc-400">
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-slate-500 dark:text-zinc-500">
+            <p className="text-sm font-medium text-slate-700 dark:text-zinc-400">
               No screenshot open
             </p>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-slate-500 dark:text-zinc-500">
               Press Cmd/Ctrl+Shift+2 to capture or pick a recent image from the
               left
             </p>

@@ -1,7 +1,7 @@
 import React from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, FolderSearch, X } from "lucide-react";
-import type { AppSettings } from "../types/settings";
+import { FolderOpen, FolderSearch, Monitor, Moon, Sun, X } from "lucide-react";
+import type { AppSettings, ThemeMode } from "../types/settings";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -18,6 +18,16 @@ interface ToggleRowProps {
   onChange: (next: boolean) => void;
 }
 
+const THEME_OPTIONS: ReadonlyArray<{
+  id: ThemeMode;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  { id: "light", label: "Light", icon: Sun },
+  { id: "dark", label: "Dark", icon: Moon },
+  { id: "system", label: "System", icon: Monitor },
+];
+
 const ToggleRow: React.FC<ToggleRowProps> = ({
   title,
   description,
@@ -26,8 +36,10 @@ const ToggleRow: React.FC<ToggleRowProps> = ({
 }) => (
   <label className="flex cursor-pointer items-start justify-between gap-4 py-2.5">
     <div className="space-y-0.5">
-      <div className="text-xs font-medium text-zinc-100">{title}</div>
-      <div className="text-[11px] leading-relaxed text-zinc-400">
+      <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+        {title}
+      </div>
+      <div className="text-[11px] leading-relaxed text-slate-500 dark:text-zinc-400">
         {description}
       </div>
     </div>
@@ -38,8 +50,8 @@ const ToggleRow: React.FC<ToggleRowProps> = ({
       onClick={() => onChange(!checked)}
       className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
         checked
-          ? "border-sky-400/50 bg-sky-500"
-          : "border-white/12 bg-zinc-800"
+          ? "border-sky-500/50 bg-sky-500 dark:border-sky-400/50"
+          : "border-slate-300 bg-slate-200 dark:border-white/12 dark:bg-zinc-800"
       }`}
     >
       <span
@@ -84,40 +96,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-xs sm:p-4 dark:bg-black/60"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md overflow-hidden rounded-xl border border-white/12 bg-[#161923] shadow-2xl"
+        className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-white/12 dark:bg-[#161923]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-white/10">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
               Klippr Settings
             </h2>
-            <p className="text-[11px] text-zinc-400">
-              Capture workflow, clipboard behavior &amp; local storage
+            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+              Appearance, capture workflow &amp; local storage
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/8 hover:text-zinc-100"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-white/8 dark:hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="max-h-[75vh] space-y-4 overflow-y-auto px-4 py-3">
+        <div className="max-h-[76vh] space-y-4 overflow-y-auto px-4 py-3">
+          {/* Appearance Section */}
+          <div>
+            <h3 className="mb-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase dark:text-zinc-500">
+              Appearance
+            </h3>
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-100/80 p-1 dark:border-white/8 dark:bg-zinc-900/60">
+              {THEME_OPTIONS.map((option) => {
+                const Icon = option.icon;
+                const active = settings.theme === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => onUpdate({ theme: option.id })}
+                    className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "bg-white text-sky-600 shadow-xs ring-1 ring-slate-200 dark:bg-sky-500/20 dark:text-sky-300 dark:shadow-none dark:ring-sky-400/40"
+                        : "text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{option.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Workflow Section */}
           <div>
-            <h3 className="mb-1 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+            <h3 className="mb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase dark:text-zinc-500">
               Capture &amp; Clipboard Workflow
             </h3>
-            <div className="divide-y divide-white/8 rounded-lg border border-white/8 bg-zinc-900/50 px-3">
+            <div className="divide-y divide-slate-200/80 rounded-lg border border-slate-200 bg-slate-50/70 px-3 dark:divide-white/8 dark:border-white/8 dark:bg-zinc-900/50">
               <ToggleRow
                 title={`Close editor after copying (${modKey}+C)`}
                 description="Automatically hides the editor window right after copying so you can paste immediately."
@@ -137,10 +177,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Local Storage & History Section */}
           <div>
-            <h3 className="mb-1 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+            <h3 className="mb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase dark:text-zinc-500">
               Local Folder &amp; History
             </h3>
-            <div className="divide-y divide-white/8 rounded-lg border border-white/8 bg-zinc-900/50 px-3">
+            <div className="divide-y divide-slate-200/80 rounded-lg border border-slate-200 bg-slate-50/70 px-3 dark:divide-white/8 dark:border-white/8 dark:bg-zinc-900/50">
               <ToggleRow
                 title="Auto-save screenshots to folder"
                 description="Automatically saves every capture as a PNG in your local Klippr folder."
@@ -149,13 +189,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
 
               <div className="py-2.5">
-                <div className="mb-1.5 text-xs font-medium text-zinc-100">
+                <div className="mb-1.5 text-xs font-medium text-slate-900 dark:text-zinc-100">
                   Screenshots folder
                 </div>
                 <div className="flex items-center gap-1.5">
                   <div
                     title={settings.saveFolder}
-                    className="flex-1 truncate rounded-md border border-white/10 bg-zinc-950/80 px-2.5 py-1.5 font-mono text-[11px] text-zinc-300"
+                    className="flex-1 truncate rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-700 dark:border-white/10 dark:bg-zinc-950/80 dark:text-zinc-300"
                   >
                     {settings.saveFolder || "~/Pictures/Klippr"}
                   </div>
@@ -163,7 +203,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     onClick={() => void handleChooseFolder()}
                     title="Choose folder"
-                    className="flex h-7 items-center gap-1 rounded-md border border-white/12 bg-zinc-800 px-2 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-zinc-700"
+                    className="flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/12 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
                   >
                     <FolderSearch className="h-3.5 w-3.5" />
                     <span>Change</span>
@@ -172,7 +212,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     onClick={onOpenFolder}
                     title="Open folder in Finder / Explorer"
-                    className="flex h-7 w-7 items-center justify-center rounded-md border border-white/12 bg-zinc-800 text-zinc-200 transition-colors hover:bg-zinc-700"
+                    className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/12 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                   </button>
@@ -190,13 +230,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Editor Preferences */}
           <div>
-            <h3 className="mb-1 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+            <h3 className="mb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase dark:text-zinc-500">
               Editor Defaults
             </h3>
-            <div className="rounded-lg border border-white/8 bg-zinc-900/50 px-3">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 dark:border-white/8 dark:bg-zinc-900/50">
               <ToggleRow
                 title="Remember last used tool & style"
-                description="Reopens the editor with your last active tool, color, stroke width, and rectangle highlight option."
+                description="Reopens the editor with your last active tool, color, stroke width, text size, and highlight option."
                 checked={settings.rememberLastTool}
                 onChange={(rememberLastTool) => onUpdate({ rememberLastTool })}
               />
@@ -205,14 +245,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-white/10 bg-zinc-950/40 px-4 py-2.5">
-          <span className="text-[11px] text-zinc-500">
+        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/80 px-4 py-2.5 dark:border-white/10 dark:bg-zinc-950/40">
+          <span className="text-[11px] text-slate-500 dark:text-zinc-500">
             Changes save automatically
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-sky-400"
+            className="rounded-md bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-600 dark:text-zinc-950 dark:hover:bg-sky-400"
           >
             Done
           </button>

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, Position, Size, State};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, Position, Size, State, Theme};
 #[cfg(target_os = "macos")]
 use tauri_plugin_dialog::MessageDialogButtons;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -575,6 +575,17 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     state.settings()
 }
 
+pub fn apply_editor_theme(app: &AppHandle, theme: &str) {
+    if let Some(editor) = app.get_webview_window("editor") {
+        let native_theme = match theme {
+            "light" => Some(Theme::Light),
+            "dark" => Some(Theme::Dark),
+            _ => None, // Follow OS system appearance
+        };
+        let _ = editor.set_theme(native_theme);
+    }
+}
+
 #[tauri::command]
 pub fn update_settings(
     app: AppHandle,
@@ -590,6 +601,7 @@ pub fn update_settings(
     let folder = PathBuf::from(&settings.save_folder);
     ensure_folder_exists(&folder)?;
     persist_settings(&app, &settings)?;
+    apply_editor_theme(&app, &settings.theme);
 
     {
         let mut guard = state

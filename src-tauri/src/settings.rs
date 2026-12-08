@@ -18,6 +18,7 @@ pub struct AppSettings {
     pub last_stroke_width: u32,
     pub last_text_size: u32,
     pub last_rect_highlight: bool,
+    pub theme: String,
 }
 
 impl Default for AppSettings {
@@ -34,6 +35,7 @@ impl Default for AppSettings {
             last_stroke_width: 4,
             last_text_size: 20,
             last_rect_highlight: false,
+            theme: "dark".to_string(),
         }
     }
 }

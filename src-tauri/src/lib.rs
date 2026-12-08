@@ -24,12 +24,14 @@ pub fn run() {
 
             // Load persisted settings and auto-create the local screenshots folder.
             let loaded_settings = settings::load_settings(app.handle());
+            commands::apply_editor_theme(app.handle(), &loaded_settings.theme);
             eprintln!(
-                "[klippr] save folder: {} (auto_save={}, close_on_copy={}, skip_editor={})",
+                "[klippr] save folder: {} (auto_save={}, close_on_copy={}, skip_editor={}, theme={})",
                 loaded_settings.save_folder,
                 loaded_settings.auto_save,
                 loaded_settings.close_on_copy,
-                loaded_settings.instant_copy_skip_editor
+                loaded_settings.instant_copy_skip_editor,
+                loaded_settings.theme
             );
             {
                 let state = app.state::<AppState>();

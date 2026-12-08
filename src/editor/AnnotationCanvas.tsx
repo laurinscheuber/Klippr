@@ -146,9 +146,10 @@ export const AnnotationCanvas = forwardRef<
       const el = containerRef.current;
       if (!el) return;
       const update = () => {
+        const pad = el.clientWidth < 640 ? 24 : 48;
         setViewport({
-          width: Math.max(120, el.clientWidth - 48),
-          height: Math.max(120, el.clientHeight - 48),
+          width: Math.max(120, el.clientWidth - pad),
+          height: Math.max(120, el.clientHeight - pad),
         });
       };
       update();
@@ -747,15 +748,15 @@ export const AnnotationCanvas = forwardRef<
     return (
       <div
         ref={containerRef}
-        className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#0b0d13] p-6 select-none"
+        className="relative flex flex-1 items-center justify-center overflow-hidden bg-slate-100 p-3 select-none sm:p-6 dark:bg-[#0b0d13]"
         style={{
           backgroundImage:
-            "radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 0)",
+            "radial-gradient(var(--canvas-dot) 1px, transparent 0)",
           backgroundSize: "20px 20px",
         }}
       >
         <div
-          className={`relative overflow-hidden rounded-md shadow-[0_24px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/12 ${cursorClass}`}
+          className={`relative overflow-hidden rounded-md shadow-[0_18px_48px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/10 dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] dark:ring-white/12 ${cursorClass}`}
           style={{ width: stageWidth, height: stageHeight }}
         >
           <Stage

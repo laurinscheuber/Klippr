@@ -1,5 +1,7 @@
 import type { ToolType } from "./annotations";
 
+export type ThemeMode = "light" | "dark" | "system";
+
 export interface AppSettings {
   autoSave: boolean;
   saveFolder: string;
@@ -12,6 +14,7 @@ export interface AppSettings {
   lastStrokeWidth: number;
   lastTextSize: number;
   lastRectHighlight: boolean;
+  theme: ThemeMode;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -26,7 +29,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastStrokeWidth: 4,
   lastTextSize: 20,
   lastRectHighlight: false,
+  theme: "dark",
 };
+
+export function isValidThemeMode(value: string): value is ThemeMode {
+  return value === "light" || value === "dark" || value === "system";
+}
 
 export function isValidToolType(value: string): value is ToolType {
   return (
