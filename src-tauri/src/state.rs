@@ -1,0 +1,89 @@
+use image::RgbaImage;
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+
+use crate::settings::AppSettings;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureMetadata {
+    pub capture_id: u64,
+    pub monitor_x: i32,
+    pub monitor_y: i32,
+    pub logical_width: f64,
+    pub logical_height: f64,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub scale_factor: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorImageMetadata {
+    pub capture_id: u64,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub logical_width: f64,
+    pub logical_height: f64,
+    pub scale_factor: f64,
+    pub filename: Option<String>,
+    pub file_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CropSelection {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub viewport_width: f64,
+    pub viewport_height: f64,
+    pub device_pixel_ratio: f64,
+    #[serde(default)]
+    pub force_open_editor: bool,
+}
+
+pub struct ScreenCapture {
+    pub metadata: CaptureMetadata,
+    pub rgba: RgbaImage,
+    pub png_bytes: Vec<u8>,
+}
+
+pub struct EditorCapture {
+    pub metadata: EditorImageMetadata,
+    pub png_bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct AppStateInner {
+    pub next_capture_id: u64,
+    pub screen_capture: Option<ScreenCapture>,
+    pub editor_capture: Option<EditorCapture>,
+    pub is_capturing: bool,
+    pub settings: AppSettings,
+}
+
+#[derive(Default)]
+pub struct AppState {
+    pub inner: Mutex<AppStateInner>,
+}
+
+impl AppState {
+    pub fn next_id(&self) -> Result<u64, String> {
+        let mut guard = self
+            .inner
+            .lock()
+            .map_err(|_| "Application state lock poisoned".to_string())?;
+        guard.next_capture_id += 1;
+        Ok(guard.next_capture_id)
+    }
+
+    pub fn settings(&self) -> Result<AppSettings, String> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| "Application state lock poisoned".to_string())?;
+        Ok(guard.settings.clone())
+    }
+}
