@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Position, Size, State};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+#[cfg(target_os = "macos")]
+use tauri_plugin_dialog::MessageDialogButtons;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use crate::capture::{
     capture_active_monitor, copy_png_base64_to_clipboard, copy_rgba_to_clipboard,
