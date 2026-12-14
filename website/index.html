@@ -779,16 +779,16 @@
         <div class="pill">
           <span class="pill-dot"></span>
           <span>Open-Source &middot; Native Rust + Tauri 2.0 &middot;</span>
-          <span id="version-badge">v0.1.0</span>
+          <span id="version-badge">v0.2.0</span>
         </div>
 
         <h1>Capture, annotate, and copy in one second.</h1>
 
         <p class="hero-sub">
-          Klippr is a tiny, silent screenshot and annotation app for
+          Klippr is a tiny (~2 MB), silent screenshot and annotation app for
           <strong>macOS</strong> and <strong>Windows</strong>. Instant Retina capture,
-          crisp arrows &amp; text, mosaic redaction, and auto-saved history — zero bloat,
-          100% free.
+          <strong>scrolling snips</strong>, crisp arrows &amp; text, mosaic blur, Light &amp;
+          Dark mode, and auto-saved history — zero bloat, 100% free.
         </p>
 
         <div class="cta-group">
@@ -916,13 +916,15 @@
           <article class="card">
             <div class="card-icon">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+                <path d="M12 5v14" />
+                <path d="m19 12-7 7-7-7" />
               </svg>
             </div>
-            <h3>Instant 120 FPS Overlay</h3>
+            <h3>Scrolling Snips</h3>
             <p>
-              Press <code>Cmd/Ctrl+Shift+2</code> anywhere. GPU-composited crosshair, live
-              physical <code>W &times; H</code> pixel badge, and native Retina / 4K sharpness.
+              Press <code>Cmd+Option+2</code> / <code>Ctrl+Alt+2</code> to capture entire
+              webpages, threads, and documents. Real-time Rust stitching handles sticky
+              headers, footers, and scrollbars automatically.
             </p>
           </article>
 
@@ -946,11 +948,11 @@
                 <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
               </svg>
             </div>
-            <h3>Clipboard-First Workflow</h3>
+            <h3>Clipboard-First &amp; 1&times; Retina</h3>
             <p>
-              Auto-close the editor right after <code>Cmd/Ctrl+C</code>, or enable
-              <strong>Instant Copy</strong> to skip the editor entirely (hold
-              <code>Option/Alt</code> whenever you do want to annotate).
+              Auto-close after <code>Cmd/Ctrl+C</code>, enable <strong>1&times; Retina copy</strong>
+              for normal-sized Slack/Notion pastes, or turn on <strong>Instant Copy</strong> to
+              skip the editor completely.
             </p>
           </article>
 
@@ -970,14 +972,14 @@
           <article class="card">
             <div class="card-icon">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <polyline points="12 6 12 12 16 14" />
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
               </svg>
             </div>
-            <h3>Silent Menu Bar &amp; Tray</h3>
+            <h3>Light, Dark &amp; Launch at Login</h3>
             <p>
-              Stays tucked away in your macOS menu bar (hidden from the Dock) or Windows
-              system tray with zero background clutter and remembered tool defaults.
+              Matches your OS appearance with native titlebar theming, optional Launch at
+              Login, built-in update alerts, and remembered tool defaults.
             </p>
           </article>
 

@@ -8,19 +8,20 @@ Inspired by Shottr, Klippr lives silently in your menu bar / system tray, trigge
 
 ## Features
 
-- **Silent Tray & Menu Bar App:** Launches straight into the macOS menu bar (hidden from the Dock when idle) or Windows system tray with quick access to capture, recent history, local folder, and settings.
-- **Instant Global Capture:** Freezes the active display natively (Apple ScreenCaptureKit on macOS 14+ and `xcap` on Windows/legacy macOS) with lossless low-latency transfer.
+- **Silent Tray & Menu Bar App:** Launches straight into the macOS menu bar (hidden from the Dock when idle) or Windows system tray, with optional **Launch at Login**, **Light / Dark / System** themes, and built-in GitHub Releases update checking.
+- **Instant Area, Fullscreen & Scrolling Capture:** Freezes the active display natively (Apple ScreenCaptureKit on macOS 14+ and `xcap` on Windows/legacy macOS). **Scrolling Capture (`Cmd+Option+2` / `Ctrl+Alt+2`)** stitches tall webpages, threads, and documents in real time while automatically handling sticky headers, sticky footers, and scrollbars.
 - **Zero-Lag High-DPI Selection Overlay:** GPU-composited 120 FPS crosshair guides, dimmed outer backdrop, Shift-to-square lock, Option/Alt override to open editor, and a live physical `W × H` pixel badge mapped accurately across Retina and fractional Windows DPI displays.
-- **Minimalist Dark-Mode Annotation Editor:**
+- **Responsive Light & Dark Annotation Editor:**
   - **Select & Move (`V`):** Move, resize, recolor, or delete existing annotations; drag arrow endpoints directly.
   - **Arrow (`A`):** Crisp directional arrows with color and stroke width presets.
   - **Rectangle / Highlight (`R`):** Sharp outline boxes with an optional translucent highlight fill toggle.
   - **Direct Transparent Text (`T`):** Click anywhere to type directly on the screenshot with a transparent background, pick `S / M / L / XL` size presets, click existing text to edit, or drag the 4 corner handles to resize freely.
   - **Blur / Pixelate (`B`):** Deterministic mosaic redaction for obscuring emails, API keys, tokens, and sensitive UI regions.
-  - **Undo / Redo:** Full annotation history stack (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`) plus automatic persistence of your last used tool and styling.
+  - **Scrollable Tall Canvas & History:** Tall scrolling screenshots scroll smoothly inside the editor, with full Undo/Redo (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`) and remembered tool defaults.
 - **Auto-Save Folder & History Sidebar:** Automatically saves captures into `~/Pictures/Klippr` (customizable) and displays recent thumbnails on the left side of the editor for one-click re-opening, copying, or deletion.
 - **Configurable Clipboard Workflow (`Cmd/Ctrl + ,`):**
-  - **Close Editor After Copying (`Cmd/Ctrl+C`):** Flattens full native Retina/4K PNG to clipboard via `arboard` and automatically closes the editor out of your way.
+  - **Close Editor After Copying (`Cmd/Ctrl+C`):** Flattens PNG to clipboard via `arboard` and automatically closes the editor out of your way.
+  - **Copy at 1× Logical Resolution (Retina):** Optional Lanczos3 downscale on copy so Retina screenshots paste at standard proportions in Slack, Notion, and Teams.
   - **Instant Copy Mode (Skip Editor):** Copies captures straight to the clipboard without opening the editor (hold `Option/Alt` while releasing to open the editor for a specific capture).
   - **Save as PNG (`Cmd/Ctrl+S`):** Opens a native OS save dialog for exporting anywhere on disk.
 
@@ -32,7 +33,9 @@ Inspired by Shottr, Klippr lives silently in your menu bar / system tray, trigge
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Capture Area | `Cmd + Shift + 2` | `Ctrl + Shift + 2` |
+| Capture Scrolling Snip | `Cmd + Option + 2` | `Ctrl + Alt + 2` |
 | Lock Square Selection | Hold `Shift` while dragging | Hold `Shift` while dragging |
+| Override Instant-Copy to Open Editor | Hold `Option` on release | Hold `Alt` on release |
 | Cancel Capture | `Esc` or Right-Click | `Esc` or Right-Click |
 
 ### Annotation Editor
