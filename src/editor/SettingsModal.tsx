@@ -1,11 +1,26 @@
 import React from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, FolderSearch, Monitor, Moon, Sun, X } from "lucide-react";
+import {
+  ArrowDownToLine,
+  FolderOpen,
+  FolderSearch,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Sun,
+  X,
+} from "lucide-react";
+import type { UpdateCheckResult } from "../lib/updater";
 import type { AppSettings, ThemeMode } from "../types/settings";
 
 interface SettingsModalProps {
   isOpen: boolean;
   settings: AppSettings;
+  appVersion: string;
+  updateResult: UpdateCheckResult | null;
+  isCheckingUpdates: boolean;
+  onCheckUpdates: () => void;
+  onDownloadUpdate: (url: string) => void;
   onUpdate: (patch: Partial<AppSettings>) => void;
   onOpenFolder: () => void;
   onClose: () => void;
@@ -66,6 +81,11 @@ const ToggleRow: React.FC<ToggleRowProps> = ({
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   settings,
+  appVersion,
+  updateResult,
+  isCheckingUpdates,
+  onCheckUpdates,
+  onDownloadUpdate,
   onUpdate,
   onOpenFolder,
   onClose,
@@ -110,7 +130,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Klippr Settings
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-              Appearance, capture workflow &amp; local storage
+              Appearance, capture workflow, startup &amp; updates
             </p>
           </div>
           <button
@@ -172,6 +192,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onUpdate({ instantCopySkipEditor })
                 }
               />
+              <ToggleRow
+                title="Copy at 1× logical resolution (Retina)"
+                description="Downscales Retina / HiDPI captures to standard 1× size on copy so screenshots look normal-sized in Slack, Notion, and Teams."
+                checked={settings.copyAt1x}
+                onChange={(copyAt1x) => onUpdate({ copyAt1x })}
+              />
             </div>
           </div>
 
@@ -183,7 +209,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="divide-y divide-slate-200/80 rounded-lg border border-slate-200 bg-slate-50/70 px-3 dark:divide-white/8 dark:border-white/8 dark:bg-zinc-900/50">
               <ToggleRow
                 title="Auto-save screenshots to folder"
-                description="Automatically saves every capture as a PNG in your local Klippr folder."
+                description="Automatically saves every capture as a full-resolution PNG in your local Klippr folder."
                 checked={settings.autoSave}
                 onChange={(autoSave) => onUpdate({ autoSave })}
               />
@@ -228,18 +254,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Editor Preferences */}
+          {/* Startup, Editor & Updates */}
           <div>
             <h3 className="mb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase dark:text-zinc-500">
-              Editor Defaults
+              Startup, Defaults &amp; Updates
             </h3>
-            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 dark:border-white/8 dark:bg-zinc-900/50">
+            <div className="divide-y divide-slate-200/80 rounded-lg border border-slate-200 bg-slate-50/70 px-3 dark:divide-white/8 dark:border-white/8 dark:bg-zinc-900/50">
+              <ToggleRow
+                title="Launch at login"
+                description="Start Klippr silently in your menu bar / system tray when your computer boots."
+                checked={settings.launchAtLogin}
+                onChange={(launchAtLogin) => onUpdate({ launchAtLogin })}
+              />
               <ToggleRow
                 title="Remember last used tool & style"
                 description="Reopens the editor with your last active tool, color, stroke width, text size, and highlight option."
                 checked={settings.rememberLastTool}
                 onChange={(rememberLastTool) => onUpdate({ rememberLastTool })}
               />
+              <ToggleRow
+                title="Check for updates on launch"
+                description="Checks GitHub Releases automatically when Klippr starts and alerts you when a new version is ready."
+                checked={settings.checkUpdatesOnLaunch}
+                onChange={(checkUpdatesOnLaunch) =>
+                  onUpdate({ checkUpdatesOnLaunch })
+                }
+              />
+
+              {/* Update Check Action Row */}
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-medium text-slate-900 dark:text-zinc-100">
+                    Version v{appVersion}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    {updateResult?.updateAvailable ? (
+                      <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                        Update available: {updateResult.latestVersion}
+                      </span>
+                    ) : updateResult ? (
+                      "You're up to date"
+                    ) : (
+                      "GitHub Releases update check"
+                    )}
+                  </div>
+                </div>
+
+                {updateResult?.updateAvailable ? (
+                  <button
+                    type="button"
+                    onClick={() => onDownloadUpdate(updateResult.downloadUrl)}
+                    className="flex h-7 items-center gap-1.5 rounded-md bg-emerald-500 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-600 dark:text-zinc-950 dark:hover:bg-emerald-400"
+                  >
+                    <ArrowDownToLine className="h-3.5 w-3.5" />
+                    <span>Download</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isCheckingUpdates}
+                    onClick={onCheckUpdates}
+                    className="flex h-7 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-white/12 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${isCheckingUpdates ? "animate-spin" : ""}`}
+                    />
+                    <span>{isCheckingUpdates ? "Checking…" : "Check Now"}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

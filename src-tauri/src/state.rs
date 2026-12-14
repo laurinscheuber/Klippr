@@ -1,13 +1,18 @@
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use tauri::{PhysicalPosition, PhysicalSize};
 
 use crate::settings::AppSettings;
+use crate::stitch::ScrollStitcher;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureMetadata {
     pub capture_id: u64,
+    pub mode: String,
     pub monitor_x: i32,
     pub monitor_y: i32,
     pub logical_width: f64,
@@ -44,7 +49,23 @@ pub struct CropSelection {
     pub force_open_editor: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrollProgress {
+    pub session_id: u64,
+    pub physical_width: u32,
+    pub physical_height: u32,
+    pub logical_width: u32,
+    pub logical_height: u32,
+    pub frames: u32,
+    pub warning: Option<String>,
+    pub max_reached: bool,
+}
+
 pub struct ScreenCapture {
+    pub display_id: Option<u32>,
+    pub monitor_pos: PhysicalPosition<i32>,
+    pub monitor_size: PhysicalSize<u32>,
     pub metadata: CaptureMetadata,
     pub rgba: RgbaImage,
     pub png_bytes: Vec<u8>,
@@ -55,11 +76,21 @@ pub struct EditorCapture {
     pub png_bytes: Vec<u8>,
 }
 
+pub struct ScrollSession {
+    pub session_id: u64,
+    pub stop_flag: Arc<AtomicBool>,
+    pub stitcher: Arc<Mutex<Option<ScrollStitcher>>>,
+    pub scale_factor: f64,
+    pub force_open_editor: bool,
+    pub progress: ScrollProgress,
+}
+
 #[derive(Default)]
 pub struct AppStateInner {
     pub next_capture_id: u64,
     pub screen_capture: Option<ScreenCapture>,
     pub editor_capture: Option<EditorCapture>,
+    pub scroll_session: Option<ScrollSession>,
     pub is_capturing: bool,
     pub settings: AppSettings,
 }

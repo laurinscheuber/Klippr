@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Klippr",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "io.github.laurinscheuber.klippr",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -38,10 +38,25 @@
         "decorations": true,
         "resizable": true,
         "backgroundColor": "#0f1117"
+      },
+      {
+        "label": "scroll_hud",
+        "title": "Klippr Scrolling Capture",
+        "url": "scroll-hud.html",
+        "visible": false,
+        "width": 410,
+        "height": 64,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "shadow": false,
+        "focus": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
+      "csp": "default-src 'self' ipc: http://ipc.localhost; connect-src 'self' ipc: http://ipc.localhost https://api.github.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'",
       "devCsp": null
     }
   },

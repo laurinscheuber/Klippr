@@ -12,6 +12,7 @@ use xcap::Monitor as XcapMonitor;
 use crate::state::{CaptureMetadata, CropSelection, EditorImageMetadata};
 
 pub struct CapturedMonitor {
+    pub display_id: Option<u32>,
     pub rgba: RgbaImage,
     pub png_bytes: Vec<u8>,
     pub tauri_pos: PhysicalPosition<i32>,
@@ -144,9 +145,11 @@ pub fn capture_active_monitor(app: &AppHandle) -> Result<CapturedMonitor, String
         physical_height as f64 / scale_factor,
     );
 
+    let display_id = selected_xcap.id().ok();
     let png_bytes = encode_fast_png(&rgba)?;
 
     Ok(CapturedMonitor {
+        display_id,
         rgba,
         png_bytes,
         tauri_pos,
@@ -272,6 +275,137 @@ pub fn crop_rgba_high_dpi(
     Ok((cropped, editor_meta))
 }
 
+/// Computes clamped physical pixel bounds `(x, y, width, height)` for a selection rectangle.
+pub fn selection_to_physical_bounds(
+    physical_w: u32,
+    physical_h: u32,
+    fallback_scale: f64,
+    selection: &CropSelection,
+) -> Result<(u32, u32, u32, u32, f64), String> {
+    if physical_w == 0 || physical_h == 0 {
+        return Err("Captured image is empty.".to_string());
+    }
+
+    let dpr = if selection.device_pixel_ratio > 0.0 {
+        selection.device_pixel_ratio
+    } else {
+        fallback_scale.max(1.0)
+    };
+
+    let scale_x = if selection.viewport_width > 0.0 {
+        physical_w as f64 / selection.viewport_width
+    } else {
+        dpr
+    };
+    let scale_y = if selection.viewport_height > 0.0 {
+        physical_h as f64 / selection.viewport_height
+    } else {
+        dpr
+    };
+
+    let raw_x = (selection.x * scale_x).round().max(0.0) as u32;
+    let raw_y = (selection.y * scale_y).round().max(0.0) as u32;
+    let raw_w = (selection.width * scale_x).round().max(1.0) as u32;
+    let raw_h = (selection.height * scale_y).round().max(1.0) as u32;
+
+    let crop_x = raw_x.min(physical_w.saturating_sub(1));
+    let crop_y = raw_y.min(physical_h.saturating_sub(1));
+    let crop_w = raw_w.min(physical_w - crop_x).max(1);
+    let crop_h = raw_h.min(physical_h - crop_y).max(1);
+
+    Ok((crop_x, crop_y, crop_w, crop_h, dpr))
+}
+
+/// Captures a specific display by `display_id` (falling back to primary monitor) and returns
+/// only the cropped physical rectangle `(x, y, width, height)`.
+pub fn capture_region_on_display(
+    app: &AppHandle,
+    display_id: Option<u32>,
+    crop_x: u32,
+    crop_y: u32,
+    crop_w: u32,
+    crop_h: u32,
+) -> Result<RgbaImage, String> {
+    #[cfg(target_os = "macos")]
+    crate::macos_capture::ensure_screen_recording_permission()?;
+
+    let xcap_monitors = XcapMonitor::all()
+        .map_err(|e| format!("Failed to enumerate displays ({e})."))?;
+    let selected = display_id
+        .and_then(|id| {
+            xcap_monitors
+                .iter()
+                .find(|m| m.id().ok() == Some(id))
+        })
+        .or_else(|| {
+            xcap_monitors
+                .iter()
+                .find(|m| m.is_primary().unwrap_or(false))
+        })
+        .or_else(|| xcap_monitors.first())
+        .ok_or_else(|| "No monitor available.".to_string())?;
+
+    #[cfg(target_os = "macos")]
+    let full = {
+        let scale_factor = selected
+            .scale_factor()
+            .ok()
+            .map(|s| s as f64)
+            .filter(|s| *s > 0.0)
+            .unwrap_or(1.0);
+        let id = selected.id().unwrap_or(0);
+        let tauri_monitors = app.available_monitors().unwrap_or_default();
+        let expected = tauri_monitors
+            .iter()
+            .find(|m| {
+                let sz = m.size();
+                let sc = m.scale_factor().max(1.0);
+                let lw = (sz.width as f64 / sc).round() as u32;
+                let lh = (sz.height as f64 / sc).round() as u32;
+                selected.width().ok() == Some(lw) && selected.height().ok() == Some(lh)
+            })
+            .map(|m| (m.size().width as usize, m.size().height as usize))
+            .unwrap_or_else(|| {
+                (
+                    ((selected.width().unwrap_or(0) as f64) * scale_factor).round() as usize,
+                    ((selected.height().unwrap_or(0) as f64) * scale_factor).round() as usize,
+                )
+            });
+
+        match crate::macos_capture::capture_display_sck(id, expected.0, expected.1)? {
+            Some(img) => img,
+            None => selected
+                .capture_image()
+                .map_err(|e| format!("Failed to capture display ({e})."))?,
+        }
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let full = {
+        let _ = app;
+        selected
+            .capture_image()
+            .map_err(|e| format!("Failed to capture display ({e})."))?
+    };
+
+    let cx = crop_x.min(full.width().saturating_sub(1));
+    let cy = crop_y.min(full.height().saturating_sub(1));
+    let cw = crop_w.min(full.width() - cx).max(1);
+    let ch = crop_h.min(full.height() - cy).max(1);
+
+    Ok(imageops::crop_imm(&full, cx, cy, cw, ch).to_image())
+}
+
+/// Downscales a Retina/HiDPI `RgbaImage` to 1x logical resolution using Lanczos3 resampling.
+pub fn downscale_rgba_for_1x(rgba: &RgbaImage, scale_factor: f64) -> RgbaImage {
+    if scale_factor <= 1.05 {
+        return rgba.clone();
+    }
+    let target_w = (rgba.width() as f64 / scale_factor).round().max(1.0) as u32;
+    let target_h = (rgba.height() as f64 / scale_factor).round().max(1.0) as u32;
+    imageops::resize(rgba, target_w, target_h, imageops::FilterType::Lanczos3)
+}
+
 /// Copies an `RgbaImage` directly into the native OS clipboard via `arboard`.
 pub fn copy_rgba_to_clipboard(rgba: &RgbaImage) -> Result<(), String> {
     let image_data = ImageData {
@@ -302,18 +436,6 @@ pub fn decode_png_base64(png_base64: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Invalid base64 image payload: {e}"))
 }
 
-/// Decodes a base64 PNG (raw or `data:image/png;base64,...`) and writes the RGBA bitmap
-/// directly into the native OS clipboard via `arboard`.
-pub fn copy_png_base64_to_clipboard(png_base64: &str) -> Result<(), String> {
-    let png_bytes = decode_png_base64(png_base64)?;
-
-    let decoded = image::load_from_memory(&png_bytes)
-        .map_err(|e| format!("Failed to decode PNG image: {e}"))?
-        .to_rgba8();
-
-    copy_rgba_to_clipboard(&decoded)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +449,7 @@ mod tests {
 
         let meta = CaptureMetadata {
             capture_id: 1,
+            mode: "area".to_string(),
             monitor_x: 0,
             monitor_y: 0,
             logical_width: 1440.0,
@@ -362,6 +485,7 @@ mod tests {
         let src = RgbaImage::from_pixel(3840, 2160, Rgba([0, 0, 0, 255]));
         let meta = CaptureMetadata {
             capture_id: 2,
+            mode: "area".to_string(),
             monitor_x: 0,
             monitor_y: 0,
             logical_width: 2560.0,

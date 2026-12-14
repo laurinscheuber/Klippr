@@ -7,25 +7,36 @@ use tauri::{AppHandle, Manager};
 
 use crate::commands::{
     notify_error, show_editor_window, start_area_capture, start_fullscreen_capture,
+    start_scroll_capture, trigger_update_check,
 };
 use crate::history::open_folder_in_os;
 use crate::state::AppState;
 
 const MENU_CAPTURE_AREA: &str = "capture_area";
+const MENU_CAPTURE_SCROLL: &str = "capture_scroll";
 const MENU_CAPTURE_FULLSCREEN: &str = "capture_fullscreen";
 const MENU_OPEN_EDITOR: &str = "open_editor";
 const MENU_OPEN_FOLDER: &str = "open_folder";
 const MENU_SETTINGS: &str = "settings";
+const MENU_CHECK_UPDATES: &str = "check_updates";
 const MENU_QUIT: &str = "quit";
 
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
-    let area_label = "Capture Area (Cmd+Shift+2)";
+    let (area_label, scroll_label) = (
+        "Capture Area (Cmd+Shift+2)",
+        "Capture Scrolling (Cmd+Option+2)",
+    );
     #[cfg(not(target_os = "macos"))]
-    let area_label = "Capture Area (Ctrl+Shift+2)";
+    let (area_label, scroll_label) = (
+        "Capture Area (Ctrl+Shift+2)",
+        "Capture Scrolling (Ctrl+Alt+2)",
+    );
 
     let capture_area_item =
         MenuItem::with_id(app, MENU_CAPTURE_AREA, area_label, true, None::<&str>)?;
+    let capture_scroll_item =
+        MenuItem::with_id(app, MENU_CAPTURE_SCROLL, scroll_label, true, None::<&str>)?;
     let capture_fullscreen_item = MenuItem::with_id(
         app,
         MENU_CAPTURE_FULLSCREEN,
@@ -44,6 +55,13 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let settings_item = MenuItem::with_id(app, MENU_SETTINGS, "Settings…", true, None::<&str>)?;
+    let check_updates_item = MenuItem::with_id(
+        app,
+        MENU_CHECK_UPDATES,
+        "Check for Updates…",
+        true,
+        None::<&str>,
+    )?;
     let sep_2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit", true, None::<&str>)?;
 
@@ -51,11 +69,13 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         app,
         &[
             &capture_area_item,
+            &capture_scroll_item,
             &capture_fullscreen_item,
             &sep_1,
             &open_editor_item,
             &open_folder_item,
             &settings_item,
+            &check_updates_item,
             &sep_2,
             &quit_item,
         ],
@@ -82,6 +102,19 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     })
                     .await;
                     if let Err(err) = start_area_capture(app_handle.clone()).await {
+                        notify_error(&app_handle, "Klippr Capture Failed", &err);
+                    }
+                });
+            }
+            MENU_CAPTURE_SCROLL => {
+                eprintln!("[klippr] tray menu: Capture Scrolling");
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = tauri::async_runtime::spawn_blocking(|| {
+                        std::thread::sleep(Duration::from_millis(120));
+                    })
+                    .await;
+                    if let Err(err) = start_scroll_capture(app_handle.clone()).await {
                         notify_error(&app_handle, "Klippr Capture Failed", &err);
                     }
                 });
@@ -116,6 +149,9 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 if let Err(err) = show_editor_window(app, true) {
                     notify_error(app, "Klippr Error", &err);
                 }
+            }
+            MENU_CHECK_UPDATES => {
+                trigger_update_check(app);
             }
             MENU_QUIT => {
                 app.exit(0);

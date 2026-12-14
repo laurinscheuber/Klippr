@@ -2,11 +2,16 @@ export const EVENT_OVERLAY_CAPTURE_READY = "overlay:capture-ready";
 export const EVENT_OVERLAY_CLEAR = "overlay:clear";
 export const EVENT_EDITOR_IMAGE_READY = "editor:image-ready";
 export const EVENT_EDITOR_OPEN_SETTINGS = "editor:open-settings";
+export const EVENT_EDITOR_CHECK_UPDATES = "editor:check-updates";
 export const EVENT_HISTORY_UPDATED = "history:updated";
 export const EVENT_SETTINGS_UPDATED = "settings:updated";
+export const EVENT_SCROLL_PROGRESS = "scroll:progress";
+
+export type CaptureMode = "area" | "scroll";
 
 export interface CaptureMetadata {
   captureId: number;
+  mode: CaptureMode;
   monitorX: number;
   monitorY: number;
   logicalWidth: number;
@@ -36,6 +41,17 @@ export interface CropSelection {
   viewportHeight: number;
   devicePixelRatio: number;
   forceOpenEditor: boolean;
+}
+
+export interface ScrollProgress {
+  sessionId: number;
+  physicalWidth: number;
+  physicalHeight: number;
+  logicalWidth: number;
+  logicalHeight: number;
+  frames: number;
+  warning: string | null;
+  maxReached: boolean;
 }
 
 export interface HistoryItem {

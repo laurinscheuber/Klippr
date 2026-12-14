@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  beginScrollingCapture,
   cancelCapture,
   cropImage,
   getCaptureImageBlobUrl,
@@ -336,21 +337,27 @@ export const OverlayApp: React.FC = () => {
     }
 
     isSubmittingRef.current = true;
+    const selectionPayload = {
+      x: finalRect.x,
+      y: finalRect.y,
+      width: finalRect.width,
+      height: finalRect.height,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      devicePixelRatio:
+        window.devicePixelRatio || activeCapture.scaleFactor || 1,
+      forceOpenEditor: event.altKey,
+    };
+
     try {
-      await cropImage({
-        x: finalRect.x,
-        y: finalRect.y,
-        width: finalRect.width,
-        height: finalRect.height,
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        devicePixelRatio:
-          window.devicePixelRatio || activeCapture.scaleFactor || 1,
-        forceOpenEditor: event.altKey,
-      });
+      if (activeCapture.mode === "scroll") {
+        await beginScrollingCapture(selectionPayload);
+      } else {
+        await cropImage(selectionPayload);
+      }
       clearOverlayState();
     } catch (err) {
-      console.error("[klippr] crop_image failed:", err);
+      console.error("[klippr] selection submit failed:", err);
       isSubmittingRef.current = false;
       hideSelectionDom();
     }
@@ -420,7 +427,13 @@ export const OverlayApp: React.FC = () => {
         style={{ display: isImageLoaded && capture ? "block" : "none" }}
         className="pointer-events-none fixed left-1/2 top-5 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-950/85 px-3.5 py-1.5 text-xs font-medium text-zinc-200 shadow-lg backdrop-blur-md"
       >
-        {instantCopyMode ? (
+        {capture?.mode === "scroll" ? (
+          <>
+            <span className="font-semibold text-emerald-400">Scrolling Capture</span>{" "}
+            &middot; Drag to select scrollable region &middot;{" "}
+            <span className="text-zinc-400">Esc to cancel</span>
+          </>
+        ) : instantCopyMode ? (
           <>
             Drag to copy immediately &middot; Hold{" "}
             <span className="text-sky-400">Option/Alt</span> to open editor
@@ -464,7 +477,9 @@ export const OverlayApp: React.FC = () => {
         <div
           ref={selBorderRef}
           style={{ willChange: "transform" }}
-          className="fixed left-0 top-0 border border-sky-400 shadow-[0_0_0_1px_rgba(0,0,0,0.65)]"
+          className={`fixed left-0 top-0 border shadow-[0_0_0_1px_rgba(0,0,0,0.65)] ${
+            capture?.mode === "scroll" ? "border-emerald-400" : "border-sky-400"
+          }`}
         >
           <span className="absolute -left-0.5 -top-0.5 h-2.5 w-2.5 border-l-2 border-t-2 border-white" />
           <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 border-r-2 border-t-2 border-white" />

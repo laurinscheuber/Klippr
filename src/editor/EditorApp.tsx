@@ -7,15 +7,22 @@ import {
   copyHistoryItem,
   copyToClipboard,
   deleteHistoryItem,
+  getAppVersion,
   getEditorImageBlobUrl,
   getEditorState,
   getSettings,
   listHistory,
   loadHistoryItem,
+  openExternalUrl,
   openSaveFolder,
   overwriteHistoryItem,
+  promptUpdateDialog,
   updateSettings,
 } from "../lib/ipc";
+import {
+  checkForLatestRelease,
+  type UpdateCheckResult,
+} from "../lib/updater";
 import { useHistory } from "../hooks/useHistory";
 import {
   COLOR_SWATCHES,
@@ -23,6 +30,7 @@ import {
   type ToolType,
 } from "../types/annotations";
 import {
+  EVENT_EDITOR_CHECK_UPDATES,
   EVENT_EDITOR_IMAGE_READY,
   EVENT_EDITOR_OPEN_SETTINGS,
   EVENT_HISTORY_UPDATED,
@@ -74,6 +82,11 @@ export const EditorApp: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState<string>("0.2.0");
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
+    null,
+  );
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
 
   const [metadata, setMetadata] = useState<EditorImageMetadata | null>(null);
   const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(null);
@@ -217,17 +230,56 @@ export const EditorApp: React.FC = () => {
     [applyToolSettings, refreshHistory, resetHistory, showToast],
   );
 
+  const runUpdateCheck = useCallback(
+    async (interactive: boolean) => {
+      setIsCheckingUpdates(true);
+      try {
+        const result = await checkForLatestRelease();
+        setUpdateResult(result);
+        if (result.updateAvailable || interactive) {
+          await promptUpdateDialog({
+            currentVersion: result.currentVersion,
+            latestVersion: result.latestVersion,
+            downloadUrl: result.downloadUrl,
+            isUpToDate: !result.updateAvailable,
+          });
+        }
+      } catch (err) {
+        console.error("[klippr] update check failed:", err);
+        if (interactive) {
+          showToast("Could not check for updates", "error");
+        }
+      } finally {
+        setIsCheckingUpdates(false);
+      }
+    },
+    [showToast],
+  );
+
   useEffect(() => {
     let mounted = true;
     const unlisteners: Array<() => void> = [];
 
     const init = async () => {
+      const version = await getAppVersion().catch(() => "0.2.0");
+      if (mounted) {
+        setAppVersion(version);
+      }
+
       // Load persisted settings first so initial tool & sidebar state match user preference.
       const loaded = await getSettings().catch(() => null);
       if (mounted && loaded) {
         settingsRef.current = loaded;
         setSettings(loaded);
         applyToolSettings(loaded);
+        if (loaded.checkUpdatesOnLaunch) {
+          // Run silent background update check shortly after launch.
+          window.setTimeout(() => {
+            if (mounted) {
+              void runUpdateCheck(false);
+            }
+          }, 4000);
+        }
       }
 
       unlisteners.push(
@@ -263,6 +315,14 @@ export const EditorApp: React.FC = () => {
         }),
       );
 
+      unlisteners.push(
+        await listen(EVENT_EDITOR_CHECK_UPDATES, () => {
+          if (mounted) {
+            void runUpdateCheck(true);
+          }
+        }),
+      );
+
       void refreshHistory();
 
       const existing = await getEditorState().catch(() => null);
@@ -289,7 +349,7 @@ export const EditorApp: React.FC = () => {
         blobUrlRef.current = null;
       }
     };
-  }, [applyToolSettings, loadEditorCapture, refreshHistory]);
+  }, [applyToolSettings, loadEditorCapture, refreshHistory, runUpdateCheck]);
 
   const handleSelectTool = useCallback(
     (tool: ToolType) => {
@@ -452,7 +512,7 @@ export const EditorApp: React.FC = () => {
         showToast("Nothing to copy yet", "error");
         return;
       }
-      await copyToClipboard(dataUrl);
+      await copyToClipboard(dataUrl, metadata?.scaleFactor);
 
       // Keep the auto-saved file in sync when user annotated/redacted it.
       if (
@@ -479,7 +539,14 @@ export const EditorApp: React.FC = () => {
     } finally {
       setIsExporting(false);
     }
-  }, [annotations.length, handleClose, isExporting, metadata?.filename, showToast]);
+  }, [
+    annotations.length,
+    handleClose,
+    isExporting,
+    metadata?.filename,
+    metadata?.scaleFactor,
+    showToast,
+  ]);
 
   const handleSave = useCallback(async () => {
     if (!canvasRef.current || isExporting) return;
@@ -760,6 +827,16 @@ export const EditorApp: React.FC = () => {
       <SettingsModal
         isOpen={isSettingsOpen}
         settings={settings}
+        appVersion={appVersion}
+        updateResult={updateResult}
+        isCheckingUpdates={isCheckingUpdates}
+        onCheckUpdates={() => void runUpdateCheck(true)}
+        onDownloadUpdate={(url) => {
+          void openExternalUrl(url).catch((err) => {
+            console.error("[klippr] open_external_url failed:", err);
+            showToast("Failed to open download URL", "error");
+          });
+        }}
         onUpdate={patchSettings}
         onOpenFolder={handleOpenFolder}
         onClose={() => setIsSettingsOpen(false)}

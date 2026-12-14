@@ -34,6 +34,7 @@ export default defineConfig({
         index: resolve(__dirname, "index.html"),
         overlay: resolve(__dirname, "overlay.html"),
         editor: resolve(__dirname, "editor.html"),
+        scrollHud: resolve(__dirname, "scroll-hud.html"),
       },
     },
   },

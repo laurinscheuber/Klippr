@@ -1,16 +1,19 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use image::imageops;
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, Position, Size, State, Theme};
-#[cfg(target_os = "macos")]
-use tauri_plugin_dialog::MessageDialogButtons;
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, State, Theme};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::capture::{
-    capture_active_monitor, copy_png_base64_to_clipboard, copy_rgba_to_clipboard,
-    crop_rgba_high_dpi, decode_png_base64, encode_fast_png, CapturedMonitor,
+    capture_active_monitor, capture_region_on_display, copy_rgba_to_clipboard, crop_rgba_high_dpi,
+    decode_png_base64, downscale_rgba_for_1x, encode_fast_png, selection_to_physical_bounds,
+    CapturedMonitor,
 };
 use crate::history::{
     build_thumbnail_jpeg, delete_history_file, list_recent_captures, open_folder_in_os,
@@ -19,14 +22,18 @@ use crate::history::{
 use crate::settings::{ensure_folder_exists, persist_settings, AppSettings};
 use crate::state::{
     AppState, CaptureMetadata, CropSelection, EditorCapture, EditorImageMetadata, ScreenCapture,
+    ScrollProgress, ScrollSession,
 };
+use crate::stitch::{ScrollStitcher, StitchOutcome};
 
 pub const EVENT_OVERLAY_CAPTURE_READY: &str = "overlay:capture-ready";
 pub const EVENT_OVERLAY_CLEAR: &str = "overlay:clear";
 pub const EVENT_EDITOR_IMAGE_READY: &str = "editor:image-ready";
 pub const EVENT_EDITOR_OPEN_SETTINGS: &str = "editor:open-settings";
+pub const EVENT_EDITOR_CHECK_UPDATES: &str = "editor:check-updates";
 pub const EVENT_HISTORY_UPDATED: &str = "history:updated";
 pub const EVENT_SETTINGS_UPDATED: &str = "settings:updated";
+pub const EVENT_SCROLL_PROGRESS: &str = "scroll:progress";
 
 pub fn notify_error(app: &AppHandle, title: &str, message: &str) {
     #[cfg(target_os = "macos")]
@@ -57,10 +64,70 @@ pub fn notify_error(app: &AppHandle, title: &str, message: &str) {
         .show(|_| {});
 }
 
-/// Captures the active monitor, stores the frozen frame in `AppState`, positions and shows
-/// the fullscreen `overlay` window over that monitor, and notifies the overlay frontend.
-pub async fn start_area_capture(app: AppHandle) -> Result<CaptureMetadata, String> {
+pub fn apply_editor_theme(app: &AppHandle, theme: &str) {
+    if let Some(editor) = app.get_webview_window("editor") {
+        let native_theme = match theme {
+            "light" => Some(Theme::Light),
+            "dark" => Some(Theme::Dark),
+            _ => None,
+        };
+        let _ = editor.set_theme(native_theme);
+    }
+}
+
+pub fn sync_autostart(app: &AppHandle, enabled: bool) {
+    let autolaunch = app.autolaunch();
+    let result = if enabled {
+        autolaunch.enable()
+    } else {
+        autolaunch.disable()
+    };
+    if let Err(err) = result {
+        eprintln!("[klippr] autostart sync (enabled={enabled}) warning: {err}");
+    }
+}
+
+pub fn open_url_in_browser(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("Only http/https URLs can be opened.".to_string());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+    }
+
+    Ok(())
+}
+
+/// Captures the active monitor and opens the selection overlay in `"area"` or `"scroll"` mode.
+pub async fn start_capture_with_mode(
+    app: AppHandle,
+    mode: &str,
+) -> Result<CaptureMetadata, String> {
     let state = app.state::<AppState>();
+
+    // Cancel any stale scroll session cleanly before starting a fresh capture.
+    stop_active_scroll_session(&app);
 
     {
         let mut guard = state
@@ -99,6 +166,7 @@ pub async fn start_area_capture(app: AppHandle) -> Result<CaptureMetadata, Strin
     let capture_id = state.next_id()?;
     let metadata = CaptureMetadata {
         capture_id,
+        mode: mode.to_string(),
         monitor_x: captured.logical_pos.x.round() as i32,
         monitor_y: captured.logical_pos.y.round() as i32,
         logical_width: captured.logical_size.width,
@@ -109,7 +177,7 @@ pub async fn start_area_capture(app: AppHandle) -> Result<CaptureMetadata, Strin
     };
 
     eprintln!(
-        "[klippr] captured area frame #{capture_id}: {}x{} physical ({}x{} logical @ {}x)",
+        "[klippr] captured {mode} frame #{capture_id}: {}x{} physical ({}x{} logical @ {}x)",
         metadata.physical_width,
         metadata.physical_height,
         metadata.logical_width.round(),
@@ -117,12 +185,18 @@ pub async fn start_area_capture(app: AppHandle) -> Result<CaptureMetadata, Strin
         metadata.scale_factor
     );
 
+    let monitor_pos = captured.tauri_pos;
+    let monitor_size = captured.tauri_size;
+
     {
         let mut guard = state
             .inner
             .lock()
             .map_err(|_| "Application state lock poisoned".to_string())?;
         guard.screen_capture = Some(ScreenCapture {
+            display_id: captured.display_id,
+            monitor_pos,
+            monitor_size,
             metadata: metadata.clone(),
             rgba: captured.rgba,
             png_bytes: captured.png_bytes,
@@ -133,21 +207,27 @@ pub async fn start_area_capture(app: AppHandle) -> Result<CaptureMetadata, Strin
         .get_webview_window("overlay")
         .ok_or_else(|| "Overlay window not found".to_string())?;
 
-    // IMPORTANT on macOS: resize BEFORE setting top-left position, because NSWindow
-    // `setContentSize` anchors the bottom-left corner and would otherwise push the window upward.
     let _ = overlay.set_visible_on_all_workspaces(true);
-    let _ = overlay.set_size(Size::Physical(captured.tauri_size));
-    let _ = overlay.set_position(Position::Physical(captured.tauri_pos));
+    let _ = overlay.set_size(Size::Physical(monitor_size));
+    let _ = overlay.set_position(Position::Physical(monitor_pos));
     let _ = overlay.set_always_on_top(true);
 
     overlay
         .show()
         .map_err(|e| format!("Failed to show overlay window: {e}"))?;
-    let _ = overlay.set_position(Position::Physical(captured.tauri_pos));
+    let _ = overlay.set_position(Position::Physical(monitor_pos));
     let _ = overlay.set_focus();
     let _ = overlay.emit(EVENT_OVERLAY_CAPTURE_READY, &metadata);
 
     Ok(metadata)
+}
+
+pub async fn start_area_capture(app: AppHandle) -> Result<CaptureMetadata, String> {
+    start_capture_with_mode(app, "area").await
+}
+
+pub async fn start_scroll_capture(app: AppHandle) -> Result<CaptureMetadata, String> {
+    start_capture_with_mode(app, "scroll").await
 }
 
 /// Captures the active monitor and either copies directly to clipboard (instant copy mode)
@@ -155,6 +235,8 @@ pub async fn start_area_capture(app: AppHandle) -> Result<CaptureMetadata, Strin
 pub async fn start_fullscreen_capture(app: AppHandle) -> Result<EditorImageMetadata, String> {
     let state = app.state::<AppState>();
     let settings = state.settings()?;
+
+    stop_active_scroll_session(&app);
 
     if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.hide();
@@ -177,6 +259,7 @@ pub async fn start_fullscreen_capture(app: AppHandle) -> Result<EditorImageMetad
     let auto_save = settings.auto_save;
     let save_folder = PathBuf::from(&settings.save_folder);
     let skip_editor = settings.instant_copy_skip_editor;
+    let copy_at_1x = settings.copy_at_1x;
 
     let (png_bytes, saved_item) = tauri::async_runtime::spawn_blocking(move || {
         let saved = if auto_save {
@@ -192,7 +275,12 @@ pub async fn start_fullscreen_capture(app: AppHandle) -> Result<EditorImageMetad
         };
 
         if skip_editor {
-            copy_rgba_to_clipboard(&captured.rgba)?;
+            if copy_at_1x && scale_factor > 1.05 {
+                let scaled = downscale_rgba_for_1x(&captured.rgba, scale_factor);
+                copy_rgba_to_clipboard(&scaled)?;
+            } else {
+                copy_rgba_to_clipboard(&captured.rgba)?;
+            }
         }
 
         Ok::<(Vec<u8>, Option<HistoryItem>), String>((captured.png_bytes, saved))
@@ -237,12 +325,23 @@ pub async fn start_fullscreen_capture(app: AppHandle) -> Result<EditorImageMetad
     Ok(editor_meta)
 }
 
+fn stop_active_scroll_session(app: &AppHandle) {
+    if let Some(hud) = app.get_webview_window("scroll_hud") {
+        let _ = hud.hide();
+    }
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.inner.lock() {
+        if let Some(session) = guard.scroll_session.take() {
+            session.stop_flag.store(true, Ordering::SeqCst);
+        }
+    };
+}
+
 /// Opens the Editor window cleanly (used by tray "Open Recent Captures" and "Settings").
 pub fn show_editor_window(app: &AppHandle, open_settings_modal: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let settings = state.settings()?;
 
-    // If no capture is loaded yet, auto-load the most recent capture from the save folder.
     let has_loaded = state
         .inner
         .lock()
@@ -280,6 +379,12 @@ pub fn show_editor_window(app: &AppHandle, open_settings_modal: bool) -> Result<
     }
 
     Ok(())
+}
+
+pub fn trigger_update_check(app: &AppHandle) {
+    if let Some(editor) = app.get_webview_window("editor") {
+        let _ = editor.emit(EVENT_EDITOR_CHECK_UPDATES, true);
+    }
 }
 
 fn open_editor_window(
@@ -435,6 +540,7 @@ pub async fn crop_image(
     let settings = state.settings()?;
     let skip_editor = settings.instant_copy_skip_editor && !selection.force_open_editor;
     let auto_save = settings.auto_save;
+    let copy_at_1x = settings.copy_at_1x;
     let save_folder = PathBuf::from(&settings.save_folder);
 
     let screen_capture = {
@@ -454,7 +560,12 @@ pub async fn crop_image(
             crop_rgba_high_dpi(&screen_capture.rgba, &screen_capture.metadata, &selection)?;
 
         if skip_editor {
-            copy_rgba_to_clipboard(&cropped)?;
+            if copy_at_1x && meta.scale_factor > 1.05 {
+                let scaled = downscale_rgba_for_1x(&cropped, meta.scale_factor);
+                copy_rgba_to_clipboard(&scaled)?;
+            } else {
+                copy_rgba_to_clipboard(&cropped)?;
+            }
         }
 
         let bytes = encode_fast_png(&cropped)?;
@@ -505,6 +616,332 @@ pub async fn crop_image(
     Ok(editor_meta)
 }
 
+/// Begins an interactive Scrolling Capture session on the user-selected region.
+/// Hides the fullscreen overlay so the user can scroll normally, displays the compact
+/// floating `scroll_hud` pill outside the capture bounds, and stitches newly revealed
+/// frames in real time on a background thread.
+#[tauri::command]
+pub async fn begin_scrolling_capture(
+    app: AppHandle,
+    selection: CropSelection,
+) -> Result<ScrollProgress, String> {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.hide();
+        let _ = overlay.emit(EVENT_OVERLAY_CLEAR, ());
+    }
+
+    stop_active_scroll_session(&app);
+
+    let state = app.state::<AppState>();
+    let screen_capture = {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Application state lock poisoned".to_string())?;
+        guard.is_capturing = false;
+        guard
+            .screen_capture
+            .take()
+            .ok_or_else(|| "No screen capture available for scrolling capture".to_string())?
+    };
+
+    let (crop_x, crop_y, crop_w, crop_h, dpr) = selection_to_physical_bounds(
+        screen_capture.rgba.width(),
+        screen_capture.rgba.height(),
+        screen_capture.metadata.scale_factor,
+        &selection,
+    )?;
+
+    let first_frame = imageops::crop_imm(&screen_capture.rgba, crop_x, crop_y, crop_w, crop_h)
+        .to_image();
+
+    let session_id = state.next_id()?;
+    let initial_progress = ScrollProgress {
+        session_id,
+        physical_width: crop_w,
+        physical_height: crop_h,
+        logical_width: (crop_w as f64 / dpr).round().max(1.0) as u32,
+        logical_height: (crop_h as f64 / dpr).round().max(1.0) as u32,
+        frames: 1,
+        warning: None,
+        max_reached: false,
+    };
+
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stitcher = Arc::new(Mutex::new(Some(ScrollStitcher::new(first_frame, dpr))));
+
+    {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Application state lock poisoned".to_string())?;
+        guard.scroll_session = Some(ScrollSession {
+            session_id,
+            stop_flag: stop_flag.clone(),
+            stitcher: stitcher.clone(),
+            scale_factor: dpr,
+            force_open_editor: selection.force_open_editor,
+            progress: initial_progress.clone(),
+        });
+    }
+
+    // Position the compact floating HUD outside the selected region so it never gets captured.
+    if let Some(hud) = app.get_webview_window("scroll_hud") {
+        let hud_w = 410.0;
+        let hud_h = 64.0;
+        let mon_x = screen_capture.monitor_pos.x as f64 / dpr;
+        let mon_y = screen_capture.monitor_pos.y as f64 / dpr;
+        let mon_w = screen_capture.monitor_size.width as f64 / dpr;
+        let mon_h = screen_capture.monitor_size.height as f64 / dpr;
+
+        let sel_center_x = mon_x + selection.x + selection.width / 2.0;
+        let hud_x = (sel_center_x - hud_w / 2.0)
+            .clamp(mon_x + 12.0, (mon_x + mon_w - hud_w - 12.0).max(mon_x + 12.0));
+
+        let above_y = mon_y + selection.y - hud_h - 14.0;
+        let below_y = mon_y + selection.y + selection.height + 14.0;
+        let hud_y = if above_y >= mon_y + 38.0 {
+            above_y
+        } else if below_y + hud_h <= mon_y + mon_h - 16.0 {
+            below_y
+        } else {
+            mon_y + 44.0
+        };
+
+        let _ = hud.set_visible_on_all_workspaces(true);
+        let _ = hud.set_size(Size::Logical(LogicalSize::new(hud_w, hud_h)));
+        let _ = hud.set_position(Position::Logical(LogicalPosition::new(hud_x, hud_y)));
+        let _ = hud.set_always_on_top(true);
+        // Intentionally do NOT steal focus so trackpad/wheel/keyboard scrolling works directly
+        // inside the user's underlying browser or app.
+        let _ = hud.show();
+        let _ = hud.emit(EVENT_SCROLL_PROGRESS, &initial_progress);
+    }
+
+    // Spawn background capture + real-time stitch loop (~6-7 FPS).
+    let app_loop = app.clone();
+    let display_id = screen_capture.display_id;
+    std::thread::spawn(move || {
+        // Give the overlay a brief moment to finish hiding before polling live frames.
+        std::thread::sleep(Duration::from_millis(140));
+
+        while !stop_flag.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(140));
+            if stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
+
+            let frame = match capture_region_on_display(
+                &app_loop, display_id, crop_x, crop_y, crop_w, crop_h,
+            ) {
+                Ok(img) => img,
+                Err(err) => {
+                    eprintln!("[klippr] scroll capture tick error: {err}");
+                    continue;
+                }
+            };
+
+            let outcome_opt = {
+                let Ok(mut guard) = stitcher.lock() else {
+                    break;
+                };
+                guard.as_mut().map(|s| (s.width(), s.push_frame(frame)))
+            };
+
+            let Some((width, outcome)) = outcome_opt else {
+                break;
+            };
+
+            let next_progress = match outcome {
+                StitchOutcome::Unchanged => None,
+                StitchOutcome::Stitched {
+                    total_height,
+                    frames,
+                } => Some(ScrollProgress {
+                    session_id,
+                    physical_width: width,
+                    physical_height: total_height,
+                    logical_width: (width as f64 / dpr).round().max(1.0) as u32,
+                    logical_height: (total_height as f64 / dpr).round().max(1.0) as u32,
+                    frames,
+                    warning: None,
+                    max_reached: false,
+                }),
+                StitchOutcome::TooFast => {
+                    let state = app_loop.state::<AppState>();
+                    let prev = state
+                        .inner
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.scroll_session.as_ref().map(|s| s.progress.clone()));
+                    prev.map(|mut p| {
+                        p.warning = Some("Scroll slightly slower".to_string());
+                        p
+                    })
+                }
+                StitchOutcome::MaxHeightReached {
+                    total_height,
+                    frames,
+                } => {
+                    stop_flag.store(true, Ordering::SeqCst);
+                    Some(ScrollProgress {
+                        session_id,
+                        physical_width: width,
+                        physical_height: total_height,
+                        logical_width: (width as f64 / dpr).round().max(1.0) as u32,
+                        logical_height: (total_height as f64 / dpr).round().max(1.0) as u32,
+                        frames,
+                        warning: Some("Max height reached — click Done".to_string()),
+                        max_reached: true,
+                    })
+                }
+            };
+
+            if let Some(progress) = next_progress {
+                {
+                    let state = app_loop.state::<AppState>();
+                    if let Ok(mut guard) = state.inner.lock() {
+                        if let Some(sess) = guard.scroll_session.as_mut() {
+                            if sess.session_id == session_id {
+                                sess.progress = progress.clone();
+                            }
+                        }
+                    };
+                }
+                if let Some(hud) = app_loop.get_webview_window("scroll_hud") {
+                    let _ = hud.emit(EVENT_SCROLL_PROGRESS, &progress);
+                }
+            }
+        }
+    });
+
+    Ok(initial_progress)
+}
+
+#[tauri::command]
+pub fn get_scroll_progress(state: State<'_, AppState>) -> Result<Option<ScrollProgress>, String> {
+    let guard = state
+        .inner
+        .lock()
+        .map_err(|_| "Application state lock poisoned".to_string())?;
+    Ok(guard.scroll_session.as_ref().map(|s| s.progress.clone()))
+}
+
+#[tauri::command]
+pub fn cancel_scrolling_capture(app: AppHandle) -> Result<(), String> {
+    stop_active_scroll_session(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn finish_scrolling_capture(app: AppHandle) -> Result<EditorImageMetadata, String> {
+    if let Some(hud) = app.get_webview_window("scroll_hud") {
+        let _ = hud.hide();
+    }
+
+    let state = app.state::<AppState>();
+    let settings = state.settings()?;
+
+    let session = {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Application state lock poisoned".to_string())?;
+        guard
+            .scroll_session
+            .take()
+            .ok_or_else(|| "No active scrolling capture session.".to_string())?
+    };
+
+    session.stop_flag.store(true, Ordering::SeqCst);
+
+    let stitcher = {
+        let mut guard = session
+            .stitcher
+            .lock()
+            .map_err(|_| "Scroll stitcher lock poisoned".to_string())?;
+        guard
+            .take()
+            .ok_or_else(|| "Scroll stitcher already finalized.".to_string())?
+    };
+
+    let dpr = session.scale_factor;
+    let skip_editor = settings.instant_copy_skip_editor && !session.force_open_editor;
+    let auto_save = settings.auto_save;
+    let copy_at_1x = settings.copy_at_1x;
+    let save_folder = PathBuf::from(&settings.save_folder);
+    let capture_id = state.next_id()?;
+
+    let (editor_meta, png_bytes, saved_item) = tauri::async_runtime::spawn_blocking(move || {
+        let final_rgba = stitcher.finalize()?;
+        let phys_w = final_rgba.width();
+        let phys_h = final_rgba.height();
+
+        if skip_editor {
+            if copy_at_1x && dpr > 1.05 {
+                let scaled = downscale_rgba_for_1x(&final_rgba, dpr);
+                copy_rgba_to_clipboard(&scaled)?;
+            } else {
+                copy_rgba_to_clipboard(&final_rgba)?;
+            }
+        }
+
+        let bytes = encode_fast_png(&final_rgba)?;
+        let saved = if auto_save {
+            match save_capture_to_folder(&save_folder, &bytes) {
+                Ok(item) => Some(item),
+                Err(err) => {
+                    eprintln!("[klippr] scroll auto-save failed: {err}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let meta = EditorImageMetadata {
+            capture_id,
+            physical_width: phys_w,
+            physical_height: phys_h,
+            logical_width: phys_w as f64 / dpr,
+            logical_height: phys_h as f64 / dpr,
+            scale_factor: dpr,
+            filename: saved.as_ref().map(|i| i.filename.clone()),
+            file_path: saved.as_ref().map(|i| i.path.clone()),
+        };
+
+        Ok::<(EditorImageMetadata, Vec<u8>, Option<HistoryItem>), String>((meta, bytes, saved))
+    })
+    .await
+    .map_err(|e| format!("Scroll finalize task failed: {e}"))??;
+
+    if saved_item.is_some() {
+        let _ = app.emit(EVENT_HISTORY_UPDATED, ());
+    }
+
+    if skip_editor {
+        eprintln!(
+            "[klippr] instant-copied scrolling capture ({}x{}) to clipboard",
+            editor_meta.physical_width, editor_meta.physical_height
+        );
+        return Ok(editor_meta);
+    }
+
+    {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Application state lock poisoned".to_string())?;
+        guard.editor_capture = Some(EditorCapture {
+            metadata: editor_meta.clone(),
+            png_bytes,
+        });
+    }
+
+    open_editor_window(&app, &editor_meta, settings.show_sidebar)?;
+    Ok(editor_meta)
+}
+
 #[tauri::command]
 pub fn get_editor_state(state: State<'_, AppState>) -> Result<Option<EditorImageMetadata>, String> {
     let guard = state
@@ -528,10 +965,29 @@ pub fn get_editor_image(state: State<'_, AppState>) -> Result<Response, String> 
 }
 
 #[tauri::command]
-pub async fn copy_to_clipboard(png_base64: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || copy_png_base64_to_clipboard(&png_base64))
-        .await
-        .map_err(|e| format!("Clipboard task failed: {e}"))?
+pub async fn copy_to_clipboard(
+    state: State<'_, AppState>,
+    png_base64: String,
+    scale_factor: Option<f64>,
+) -> Result<(), String> {
+    let copy_at_1x = state.settings().map(|s| s.copy_at_1x).unwrap_or(false);
+    let dpr = scale_factor.unwrap_or(1.0);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let png_bytes = decode_png_base64(&png_base64)?;
+        let decoded = image::load_from_memory(&png_bytes)
+            .map_err(|e| format!("Failed to decode PNG image: {e}"))?
+            .to_rgba8();
+
+        if copy_at_1x && dpr > 1.05 {
+            let scaled = downscale_rgba_for_1x(&decoded, dpr);
+            copy_rgba_to_clipboard(&scaled)
+        } else {
+            copy_rgba_to_clipboard(&decoded)
+        }
+    })
+    .await
+    .map_err(|e| format!("Clipboard task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -575,17 +1031,6 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     state.settings()
 }
 
-pub fn apply_editor_theme(app: &AppHandle, theme: &str) {
-    if let Some(editor) = app.get_webview_window("editor") {
-        let native_theme = match theme {
-            "light" => Some(Theme::Light),
-            "dark" => Some(Theme::Dark),
-            _ => None, // Follow OS system appearance
-        };
-        let _ = editor.set_theme(native_theme);
-    }
-}
-
 #[tauri::command]
 pub fn update_settings(
     app: AppHandle,
@@ -602,6 +1047,7 @@ pub fn update_settings(
     ensure_folder_exists(&folder)?;
     persist_settings(&app, &settings)?;
     apply_editor_theme(&app, &settings.theme);
+    sync_autostart(&app, settings.launch_at_login);
 
     {
         let mut guard = state
@@ -712,4 +1158,52 @@ pub async fn copy_history_item(
 pub fn open_save_folder(state: State<'_, AppState>) -> Result<(), String> {
     let settings = state.settings()?;
     open_folder_in_os(&PathBuf::from(&settings.save_folder))
+}
+
+#[tauri::command]
+pub fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    open_url_in_browser(&url)
+}
+
+#[tauri::command]
+pub fn prompt_update_dialog(
+    app: AppHandle,
+    current_version: String,
+    latest_version: String,
+    download_url: String,
+    is_up_to_date: bool,
+) {
+    if is_up_to_date {
+        app.dialog()
+            .message(format!(
+                "You're running the latest version of Klippr (v{current_version})."
+            ))
+            .title("Klippr is Up to Date")
+            .kind(MessageDialogKind::Info)
+            .show(|_| {});
+        return;
+    }
+
+    let url = download_url.clone();
+    app.dialog()
+        .message(format!(
+            "Klippr {latest_version} is available (you currently have v{current_version}).\n\n\
+             Click Download Update to open the installer in your browser."
+        ))
+        .title("Klippr Update Available")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Download Update".to_string(),
+            "Later".to_string(),
+        ))
+        .show(move |confirmed| {
+            if confirmed {
+                let _ = open_url_in_browser(&url);
+            }
+        });
 }

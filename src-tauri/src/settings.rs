@@ -19,6 +19,9 @@ pub struct AppSettings {
     pub last_text_size: u32,
     pub last_rect_highlight: bool,
     pub theme: String,
+    pub copy_at_1x: bool,
+    pub launch_at_login: bool,
+    pub check_updates_on_launch: bool,
 }
 
 impl Default for AppSettings {
@@ -36,6 +39,9 @@ impl Default for AppSettings {
             last_text_size: 20,
             last_rect_highlight: false,
             theme: "dark".to_string(),
+            copy_at_1x: false,
+            launch_at_login: false,
+            check_updates_on_launch: true,
         }
     }
 }

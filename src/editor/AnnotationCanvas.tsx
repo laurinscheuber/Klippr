@@ -158,14 +158,21 @@ export const AnnotationCanvas = forwardRef<
       return () => observer.disconnect();
     }, []);
 
-    // Compute display scale: natural 1:1 logical size (1/dpr), shrinking cleanly to fit.
+    // Compute display scale:
+    // - Normal screenshots fit completely within the viewport (up to 1:1 logical size).
+    // - Tall scrolling captures fit to width and scroll smoothly vertically for easy annotation.
     const logicalW = imgW / dpr;
     const logicalH = imgH / dpr;
+    const isTallScrollable =
+      logicalH > viewport.height * 1.1 &&
+      logicalH / Math.max(1, logicalW) > 1.25;
     const maxDisplayScale =
       logicalW < 160 && logicalH < 160 ? 2 / dpr : 1 / dpr;
     const fitScale = Math.max(
       0.05,
-      Math.min(viewport.width / imgW, viewport.height / imgH, maxDisplayScale),
+      isTallScrollable
+        ? Math.min(viewport.width / imgW, maxDisplayScale)
+        : Math.min(viewport.width / imgW, viewport.height / imgH, maxDisplayScale),
     );
 
     const stageWidth = Math.max(1, Math.round(imgW * fitScale));
@@ -748,7 +755,11 @@ export const AnnotationCanvas = forwardRef<
     return (
       <div
         ref={containerRef}
-        className="relative flex flex-1 items-center justify-center overflow-hidden bg-slate-100 p-3 select-none sm:p-6 dark:bg-[#0b0d13]"
+        className={`relative flex flex-1 justify-center bg-slate-100 p-3 select-none sm:p-6 dark:bg-[#0b0d13] ${
+          isTallScrollable
+            ? "items-start overflow-y-auto overflow-x-hidden"
+            : "items-center overflow-hidden"
+        }`}
         style={{
           backgroundImage:
             "radial-gradient(var(--canvas-dot) 1px, transparent 0)",
@@ -756,7 +767,7 @@ export const AnnotationCanvas = forwardRef<
         }}
       >
         <div
-          className={`relative overflow-hidden rounded-md shadow-[0_18px_48px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/10 dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] dark:ring-white/12 ${cursorClass}`}
+          className={`relative shrink-0 overflow-hidden rounded-md shadow-[0_18px_48px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/10 dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] dark:ring-white/12 ${cursorClass}`}
           style={{ width: stageWidth, height: stageHeight }}
         >
           <Stage

@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Klippr overlay and editor windows",
-  "windows": ["overlay", "editor"],
+  "description": "Default capabilities for Klippr overlay, editor, and scroll HUD windows",
+  "windows": ["overlay", "editor", "scroll_hud"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
@@ -12,10 +12,12 @@
     "core:window:allow-set-size",
     "core:window:allow-set-position",
     "core:window:allow-center",
+    "core:window:allow-start-dragging",
     "core:event:default",
     "dialog:allow-open",
     "dialog:allow-save",
     "fs:allow-write-file",
-    "global-shortcut:default"
+    "global-shortcut:default",
+    "autostart:default"
   ]
 }

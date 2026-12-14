@@ -4,6 +4,7 @@ import type {
   CropSelection,
   EditorImageMetadata,
   HistoryItem,
+  ScrollProgress,
 } from "../types/capture";
 import type { AppSettings } from "../types/settings";
 
@@ -44,6 +45,24 @@ export async function cropImage(
   return invoke<EditorImageMetadata>("crop_image", { selection });
 }
 
+export async function beginScrollingCapture(
+  selection: CropSelection,
+): Promise<ScrollProgress> {
+  return invoke<ScrollProgress>("begin_scrolling_capture", { selection });
+}
+
+export async function getScrollProgress(): Promise<ScrollProgress | null> {
+  return invoke<ScrollProgress | null>("get_scroll_progress");
+}
+
+export async function finishScrollingCapture(): Promise<EditorImageMetadata> {
+  return invoke<EditorImageMetadata>("finish_scrolling_capture");
+}
+
+export async function cancelScrollingCapture(): Promise<void> {
+  return invoke<void>("cancel_scrolling_capture");
+}
+
 export async function getEditorState(): Promise<EditorImageMetadata | null> {
   return invoke<EditorImageMetadata | null>("get_editor_state");
 }
@@ -53,8 +72,11 @@ export async function getEditorImageBlobUrl(): Promise<string> {
   return toBlobUrl(bytes, "image/png");
 }
 
-export async function copyToClipboard(pngBase64: string): Promise<void> {
-  return invoke<void>("copy_to_clipboard", { pngBase64 });
+export async function copyToClipboard(
+  pngBase64: string,
+  scaleFactor?: number,
+): Promise<void> {
+  return invoke<void>("copy_to_clipboard", { pngBase64, scaleFactor });
 }
 
 export async function overwriteHistoryItem(
@@ -107,4 +129,21 @@ export async function copyHistoryItem(filename: string): Promise<void> {
 
 export async function openSaveFolder(): Promise<void> {
   return invoke<void>("open_save_folder");
+}
+
+export async function getAppVersion(): Promise<string> {
+  return invoke<string>("get_app_version");
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  return invoke<void>("open_external_url", { url });
+}
+
+export async function promptUpdateDialog(params: {
+  currentVersion: string;
+  latestVersion: string;
+  downloadUrl: string;
+  isUpToDate: boolean;
+}): Promise<void> {
+  return invoke<void>("prompt_update_dialog", params);
 }

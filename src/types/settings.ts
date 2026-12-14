@@ -15,6 +15,9 @@ export interface AppSettings {
   lastTextSize: number;
   lastRectHighlight: boolean;
   theme: ThemeMode;
+  copyAt1x: boolean;
+  launchAtLogin: boolean;
+  checkUpdatesOnLaunch: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -30,6 +33,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastTextSize: 20,
   lastRectHighlight: false,
   theme: "dark",
+  copyAt1x: false,
+  launchAtLogin: false,
+  checkUpdatesOnLaunch: true,
 };
 
 export function isValidThemeMode(value: string): value is ThemeMode {

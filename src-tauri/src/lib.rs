@@ -6,10 +6,14 @@ mod macos_capture;
 mod settings;
 mod shortcuts;
 mod state;
+mod stitch;
 mod tray;
+
+use std::sync::atomic::Ordering;
 
 use state::AppState;
 use tauri::Manager;
+use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -17,21 +21,28 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
         .manage(AppState::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            // Load persisted settings and auto-create the local screenshots folder.
             let loaded_settings = settings::load_settings(app.handle());
             commands::apply_editor_theme(app.handle(), &loaded_settings.theme);
+            commands::sync_autostart(app.handle(), loaded_settings.launch_at_login);
+
             eprintln!(
-                "[klippr] save folder: {} (auto_save={}, close_on_copy={}, skip_editor={}, theme={})",
+                "[klippr] save folder: {} (auto_save={}, close_on_copy={}, skip_editor={}, theme={}, copy_1x={}, autostart={})",
                 loaded_settings.save_folder,
                 loaded_settings.auto_save,
                 loaded_settings.close_on_copy,
                 loaded_settings.instant_copy_skip_editor,
-                loaded_settings.theme
+                loaded_settings.theme,
+                loaded_settings.copy_at_1x,
+                loaded_settings.launch_at_login
             );
             {
                 let state = app.state::<AppState>();
@@ -58,6 +69,10 @@ pub fn run() {
                         guard.is_capturing = false;
                     } else if label == "editor" {
                         guard.editor_capture = None;
+                    } else if label == "scroll_hud" {
+                        if let Some(session) = guard.scroll_session.take() {
+                            session.stop_flag.store(true, Ordering::SeqCst);
+                        }
                     }
                 };
             }
@@ -69,6 +84,10 @@ pub fn run() {
             commands::show_overlay,
             commands::cancel_capture,
             commands::crop_image,
+            commands::begin_scrolling_capture,
+            commands::get_scroll_progress,
+            commands::finish_scrolling_capture,
+            commands::cancel_scrolling_capture,
             commands::get_editor_state,
             commands::get_editor_image,
             commands::copy_to_clipboard,
@@ -82,6 +101,9 @@ pub fn run() {
             commands::delete_history_item,
             commands::copy_history_item,
             commands::open_save_folder,
+            commands::get_app_version,
+            commands::open_external_url,
+            commands::prompt_update_dialog,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Klippr");
