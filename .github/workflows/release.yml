@@ -54,20 +54,30 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional Apple Developer signing & notarization (automatically activated when GitHub Secrets are configured)
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: v__VERSION__
           releaseName: "Klippr v__VERSION__"
           releaseBody: |
             ## Klippr v__VERSION__
 
-            Cross-platform open-source screenshot & annotation tool for macOS and Windows.
+            Fast, lightweight, open-source cross-platform screenshot & annotation studio for **macOS** and **Windows**.
 
-            ### macOS Note (Unsigned Build)
-            After moving `Klippr.app` to `/Applications`, clear the Gatekeeper quarantine flag:
-            ```bash
-            xattr -cr /Applications/Klippr.app
-            ```
-            Grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen & System Audio Recording**.
+            See [CHANGELOG.md](https://github.com/laurinscheuber/Klippr/blob/main/CHANGELOG.md) for the full list of changes in this release.
+
+            ### macOS First Launch / Updating (Unsigned Builds)
+            1. Move `Klippr.app` to `/Applications` and clear the Gatekeeper quarantine flag once:
+               ```bash
+               xattr -cr /Applications/Klippr.app
+               ```
+            2. Grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen & System Audio Recording** and restart Klippr.
+            3. **Updating from a previous unsigned version?** Select **Klippr** in *Screen & System Audio Recording*, click **−** to remove the stale entry, click **+** to re-add `/Applications/Klippr.app`, and restart Klippr.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

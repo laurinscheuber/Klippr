@@ -18,19 +18,21 @@ Klippr lives silently in your menu bar / system tray, triggers instantaneously v
 - **Two-Tier Breathing Annotation Editor:**
   - **Select & Move (`V`):** Move, resize, recolor, or delete annotations; drag arrow endpoints directly.
   - **Arrow (`A`):** Crisp directional arrows with `Shift` 45° angle snapping.
-  - **Rectangle / Highlight (`R`):** Viewfinder-inspired outline frames with optional translucent highlight fill.
+  - **Rectangle / Highlight (`R`) & Circle / Ellipse (`E`):** Viewfinder-inspired outline frames and ellipses with optional translucent highlight fill.
   - **Freehand Pen (`P`) & Highlighter (`H`):** Smooth rounded freehand sketching plus translucent text/code highlighting.
   - **Numbered Step Counters (`N`):** Click to stamp crisp auto-incrementing `1`, `2`, `3`… badges for tutorials, docs, and bug reports.
   - **Direct Transparent Text (`T`):** Type directly on the canvas with `S / M / L / XL` presets, optional high-contrast **Pill** badge background, click-to-edit, and 4-corner resizing.
-  - **Mosaic Blur (`B`):** Deterministic mosaic redaction (`Fine` / `Med` / `Coarse` / `Heavy`) for obscuring API keys, emails, and secrets.
-  - **Post-Capture Crop (`C`):** Trim captures right inside the editor with `Free`, `16:9`, `4:3`, and `1:1` aspect presets.
+  - **Blur & Solid Redact (`B`):** Toggle between deterministic **Mosaic** pixelation (`Fine` / `Med` / `Coarse` / `Heavy`) and crisp **Solid** black redaction bars.
+  - **Undoable Post-Capture Crop (`C`):** Trim captures right inside the editor with `Free`, `16:9`, `4:3`, and `1:1` aspect presets — fully reversible via `Cmd/Ctrl+Z`.
   - **Beautify Backdrops (`G`):** Wrap screenshots in curated gradients, rounded corners, and soft drop shadows with one click.
+  - **Multi-Format Export (`Cmd/Ctrl+S`):** Save flattened captures as **PNG**, **JPEG**, or **WebP**.
   - **Interactive Zoom & Status Bar:** Smooth `Fit` / `100%` / `⌘+` / `⌘-` / `⌘0` / `⌘+Wheel` zoom and live DPI dimensions.
-- **Offline On-Device OCR (`O`):** Extract text straight from any screenshot to your clipboard using native Apple Vision (`VNRecognizeTextRequest`) on macOS or built-in WinRT OCR on Windows — 100% offline with zero binary bloat.
+- **Offline On-Device OCR (`O`) + Quick-Preview:** Extract text straight from any screenshot using native Apple Vision (`VNRecognizeTextRequest`) on macOS or built-in WinRT OCR on Windows — copies automatically and opens a selectable preview modal.
 - **Floating Pin Windows (`Cmd/Ctrl+P`):** Pin any annotated screenshot floating always-on-top over your workspace with smooth dragging, opacity cycling (`100% / 72% / 42%`), and quick copy.
-- **Date-Grouped History Sidebar & Customizable Settings (`Cmd/Ctrl+,`):**
-  - Auto-saves captures to `~/Pictures/Klippr` grouped under **Today / Yesterday / Earlier** with one-click Copy, Reveal in Finder/Explorer, and Delete.
-  - **Custom Global Shortcuts** recorder, **Launch at Login**, **1× Retina Copy**, **Close on Copy**, **Instant Copy (Skip Editor)**, and automatic GitHub Releases update alerts.
+- **First-Launch Onboarding, Single-Instance Guard & Smart History (`Cmd/Ctrl+,`):**
+  - Guided Welcome & Permission Wizard on fresh installs, plus single-instance protection so relaunching focuses the running editor instead of duplicating tray icons.
+  - Auto-saves captures to `~/Pictures/Klippr` grouped under **Today / Yesterday / Earlier** with configurable **auto-cleanup retention** (`50` / `100` / `250` / `Unlimited`), one-click Copy, Reveal in Finder/Explorer, and Delete.
+  - **Custom Global Shortcuts** recorder (updates tray labels live), **Launch at Login**, **1× Retina Copy**, **Close on Copy**, **Instant Copy (Skip Editor)**, privacy-safe **Diagnostics Copy**, and automatic GitHub Releases update alerts.
 
 ---
 
@@ -55,12 +57,13 @@ Klippr lives silently in your menu bar / system tray, triggers instantaneously v
 | Select / Move | `V` or `1` | `V` or `1` |
 | Arrow *(hold `Shift` for 45° snap)* | `A` or `2` | `A` or `2` |
 | Rectangle / Highlight | `R` or `3` | `R` or `3` |
-| Freehand Pen | `P` or `4` | `P` or `4` |
-| Highlighter Marker | `H` or `5` | `H` or `5` |
-| Step Counter (`1, 2, 3…`) | `N` or `6` | `N` or `6` |
-| Inline Text | `T` or `7` | `T` or `7` |
-| Mosaic Blur / Redact | `B` or `8` | `B` or `8` |
-| Post-Capture Crop | `C` or `9` | `C` or `9` |
+| Circle / Ellipse | `E` or `4` | `E` or `4` |
+| Freehand Pen | `P` or `5` | `P` or `5` |
+| Highlighter Marker | `H` or `6` | `H` or `6` |
+| Step Counter (`1, 2, 3…`) | `N` or `7` | `N` or `7` |
+| Inline Text | `T` or `8` | `T` or `8` |
+| Blur / Solid Redact | `B` or `9` | `B` or `9` |
+| Undoable Crop | `C` or `0` | `C` or `0` |
 | Toggle Beautify Backdrop | `G` | `G` |
 | Extract Text (On-Device OCR) | `O` | `O` |
 | Pin Floating on Screen | `Cmd + P` | `Ctrl + P` |
