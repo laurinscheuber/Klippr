@@ -23,6 +23,8 @@ export interface AppSettings {
   checkUpdatesOnLaunch: boolean;
   areaShortcut: string;
   scrollShortcut: string;
+  hasCompletedOnboarding: boolean;
+  historyRetentionCount: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -43,6 +45,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   checkUpdatesOnLaunch: true,
   areaShortcut: DEFAULT_AREA_SHORTCUT,
   scrollShortcut: DEFAULT_SCROLL_SHORTCUT,
+  hasCompletedOnboarding: true,
+  historyRetentionCount: 100,
 };
 
 export function isValidThemeMode(value: string): value is ThemeMode {
@@ -54,6 +58,7 @@ export function isValidToolType(value: string): value is ToolType {
     value === "select" ||
     value === "arrow" ||
     value === "rect" ||
+    value === "ellipse" ||
     value === "pen" ||
     value === "highlighter" ||
     value === "step" ||

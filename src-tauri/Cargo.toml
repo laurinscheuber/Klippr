@@ -1,6 +1,6 @@
 [package]
 name = "klippr"
-version = "0.3.0"
+version = "0.4.0"
 description = "Fast, lightweight, open-source cross-platform screenshot and annotation tool"
 authors = ["LS"]
 license = "MIT"

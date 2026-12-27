@@ -2,12 +2,16 @@ export type ToolType =
   | "select"
   | "arrow"
   | "rect"
+  | "ellipse"
   | "pen"
   | "highlighter"
   | "step"
   | "text"
   | "blur"
   | "crop";
+
+export type ExportFormat = "png" | "jpeg" | "webp";
+export type RedactMode = "mosaic" | "solid";
 
 export interface ArrowAnnotation {
   id: string;
@@ -20,6 +24,18 @@ export interface ArrowAnnotation {
 export interface RectAnnotation {
   id: string;
   type: "rect";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  stroke: string;
+  strokeWidth: number;
+  fill: string;
+}
+
+export interface EllipseAnnotation {
+  id: string;
+  type: "ellipse";
   x: number;
   y: number;
   width: number;
@@ -78,11 +94,13 @@ export interface BlurAnnotation {
   width: number;
   height: number;
   pixelSize: number;
+  mode?: RedactMode;
 }
 
 export type Annotation =
   | ArrowAnnotation
   | RectAnnotation
+  | EllipseAnnotation
   | FreehandAnnotation
   | StepAnnotation
   | TextAnnotation

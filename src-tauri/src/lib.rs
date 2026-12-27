@@ -6,6 +6,7 @@ mod macos_capture;
 mod ocr;
 mod settings;
 mod shortcuts;
+mod single_instance;
 mod state;
 mod stitch;
 mod tray;
@@ -18,7 +19,7 @@ use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -28,6 +29,16 @@ pub fn run() {
         ))
         .manage(AppState::default())
         .setup(|app| {
+            // Single-instance guard: if another Klippr instance is already running, focus its
+            // editor and exit cleanly instead of spawning duplicate tray icons.
+            let is_primary =
+                single_instance::acquire_or_focus_existing(app.handle(), |handle| {
+                    let _ = commands::show_editor_window(&handle, false);
+                });
+            if !is_primary {
+                std::process::exit(0);
+            }
+
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
@@ -37,11 +48,13 @@ pub fn run() {
 
             let area_shortcut = loaded_settings.area_shortcut.clone();
             let scroll_shortcut = loaded_settings.scroll_shortcut.clone();
+            let show_onboarding = !loaded_settings.has_completed_onboarding;
 
             eprintln!(
-                "[klippr] save folder: {} (auto_save={}, close_on_copy={}, skip_editor={}, theme={}, copy_1x={}, autostart={})",
+                "[klippr] save folder: {} (auto_save={}, retention={}, close_on_copy={}, skip_editor={}, theme={}, copy_1x={}, autostart={})",
                 loaded_settings.save_folder,
                 loaded_settings.auto_save,
+                loaded_settings.history_retention_count,
                 loaded_settings.close_on_copy,
                 loaded_settings.instant_copy_skip_editor,
                 loaded_settings.theme,
@@ -58,13 +71,18 @@ pub fn run() {
             tray::setup_tray(app.handle(), &area_shortcut, &scroll_shortcut)?;
             shortcuts::register_shortcuts_startup(app.handle(), &area_shortcut, &scroll_shortcut);
 
+            // On first launch, show the Editor window so the user immediately sees the
+            // Welcome & Permission Onboarding Wizard instead of wondering if Klippr started.
+            if show_onboarding {
+                let _ = commands::show_editor_window(app.handle(), false);
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
             let label = window.label();
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
-                    // Keep persistent warm windows alive; allow dynamic `pin-*` windows to close cleanly.
                     if matches!(label, "overlay" | "editor" | "scroll_hud") {
                         api.prevent_close();
                         let _ = window.hide();
@@ -130,9 +148,26 @@ pub fn run() {
             commands::open_save_folder,
             commands::reveal_history_item,
             commands::get_app_version,
+            commands::get_system_status,
+            commands::open_screen_recording_settings_cmd,
+            commands::get_diagnostics_info,
             commands::open_external_url,
             commands::prompt_update_dialog,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Klippr");
+        .build(tauri::generate_context!())
+        .expect("error while building Klippr");
+
+    app.run(|app_handle, event| match event {
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => {
+            let _ = commands::show_editor_window(app_handle, false);
+        }
+        tauri::RunEvent::Exit => {
+            single_instance::cleanup_instance_file(app_handle);
+        }
+        _ => {}
+    });
 }

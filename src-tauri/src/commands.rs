@@ -19,8 +19,9 @@ use crate::capture::{
     downscale_rgba_for_1x, encode_fast_png, selection_to_physical_bounds, CapturedMonitor,
 };
 use crate::history::{
-    build_thumbnail_jpeg, delete_history_file, list_recent_captures, open_folder_in_os,
-    resolve_safe_history_path, reveal_file_in_os, save_capture_to_folder, HistoryItem,
+    build_thumbnail_jpeg, delete_history_file, enforce_history_retention, list_recent_captures,
+    open_folder_in_os, resolve_safe_history_path, reveal_file_in_os, save_capture_to_folder,
+    HistoryItem,
 };
 use crate::ocr::recognize_text_png;
 use crate::settings::{
@@ -29,7 +30,7 @@ use crate::settings::{
 };
 use crate::state::{
     AppState, CaptureMetadata, CropSelection, EditorCapture, EditorImageMetadata, PinCapture,
-    ScreenCapture, ScrollProgress, ScrollSession,
+    ScreenCapture, ScrollProgress, ScrollSession, SystemStatus,
 };
 use crate::stitch::{ScrollStitcher, StitchOutcome};
 
@@ -203,8 +204,6 @@ pub async fn start_capture_with_mode(
             .map_err(|_| "Application state lock poisoned".to_string())?;
         guard.screen_capture = Some(ScreenCapture {
             display_id: captured.display_id,
-            monitor_pos,
-            monitor_size,
             metadata: metadata.clone(),
             rgba: captured.rgba,
             png_bytes: captured.png_bytes,
@@ -265,6 +264,7 @@ pub async fn start_fullscreen_capture(app: AppHandle) -> Result<EditorImageMetad
     let scale_factor = captured.scale_factor;
 
     let auto_save = settings.auto_save;
+    let retention = settings.history_retention_count;
     let save_folder = PathBuf::from(&settings.save_folder);
     let skip_editor = settings.instant_copy_skip_editor;
     let copy_at_1x = settings.copy_at_1x;
@@ -272,7 +272,10 @@ pub async fn start_fullscreen_capture(app: AppHandle) -> Result<EditorImageMetad
     let (png_bytes, saved_item) = tauri::async_runtime::spawn_blocking(move || {
         let saved = if auto_save {
             match save_capture_to_folder(&save_folder, &captured.png_bytes) {
-                Ok(item) => Some(item),
+                Ok(item) => {
+                    let _ = enforce_history_retention(&save_folder, retention);
+                    Some(item)
+                }
                 Err(err) => {
                     eprintln!("[klippr] auto-save failed: {err}");
                     None
@@ -548,6 +551,7 @@ pub async fn crop_image(
     let settings = state.settings()?;
     let skip_editor = settings.instant_copy_skip_editor && !selection.force_open_editor;
     let auto_save = settings.auto_save;
+    let retention = settings.history_retention_count;
     let copy_at_1x = settings.copy_at_1x;
     let save_folder = PathBuf::from(&settings.save_folder);
 
@@ -579,7 +583,10 @@ pub async fn crop_image(
         let bytes = encode_fast_png(&cropped)?;
         let saved = if auto_save {
             match save_capture_to_folder(&save_folder, &bytes) {
-                Ok(item) => Some(item),
+                Ok(item) => {
+                    let _ = enforce_history_retention(&save_folder, retention);
+                    Some(item)
+                }
                 Err(err) => {
                     eprintln!("[klippr] auto-save failed: {err}");
                     None
@@ -693,14 +700,15 @@ pub async fn begin_scrolling_capture(
         });
     }
 
-    // Position the compact floating HUD outside the selected region so it never gets captured.
+    // Position the compact floating HUD outside the selected region using the captured monitor's
+    // exact logical origin & bounds (handles negative secondary monitor coordinates cleanly).
     if let Some(hud) = app.get_webview_window("scroll_hud") {
         let hud_w = 410.0;
         let hud_h = 64.0;
-        let mon_x = screen_capture.monitor_pos.x as f64 / dpr;
-        let mon_y = screen_capture.monitor_pos.y as f64 / dpr;
-        let mon_w = screen_capture.monitor_size.width as f64 / dpr;
-        let mon_h = screen_capture.monitor_size.height as f64 / dpr;
+        let mon_x = screen_capture.metadata.monitor_x as f64;
+        let mon_y = screen_capture.metadata.monitor_y as f64;
+        let mon_w = screen_capture.metadata.logical_width.max(hud_w + 24.0);
+        let mon_h = screen_capture.metadata.logical_height.max(hud_h + 64.0);
 
         let sel_center_x = mon_x + selection.x + selection.width / 2.0;
         let hud_x = (sel_center_x - hud_w / 2.0)
@@ -876,6 +884,7 @@ pub async fn finish_scrolling_capture(app: AppHandle) -> Result<EditorImageMetad
     let dpr = session.scale_factor;
     let skip_editor = settings.instant_copy_skip_editor && !session.force_open_editor;
     let auto_save = settings.auto_save;
+    let retention = settings.history_retention_count;
     let copy_at_1x = settings.copy_at_1x;
     let save_folder = PathBuf::from(&settings.save_folder);
     let capture_id = state.next_id()?;
@@ -897,7 +906,10 @@ pub async fn finish_scrolling_capture(app: AppHandle) -> Result<EditorImageMetad
         let bytes = encode_fast_png(&final_rgba)?;
         let saved = if auto_save {
             match save_capture_to_folder(&save_folder, &bytes) {
-                Ok(item) => Some(item),
+                Ok(item) => {
+                    let _ = enforce_history_retention(&save_folder, retention);
+                    Some(item)
+                }
                 Err(err) => {
                     eprintln!("[klippr] scroll auto-save failed: {err}");
                     None
@@ -1075,10 +1087,20 @@ pub fn update_settings(
             );
             return Err(err);
         }
+        crate::tray::update_tray_shortcuts(
+            &app,
+            &settings.area_shortcut,
+            &settings.scroll_shortcut,
+        );
     }
 
     let folder = PathBuf::from(&settings.save_folder);
     ensure_folder_exists(&folder)?;
+    if settings.history_retention_count > 0
+        && settings.history_retention_count != prev_settings.history_retention_count
+    {
+        let _ = enforce_history_retention(&folder, settings.history_retention_count);
+    }
     persist_settings(&app, &settings)?;
     apply_editor_theme(&app, &settings.theme);
     sync_autostart(&app, settings.launch_at_login);
@@ -1371,6 +1393,102 @@ pub fn close_pin_window(
 #[tauri::command]
 pub fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+pub fn get_system_status(app: AppHandle) -> SystemStatus {
+    #[cfg(target_os = "macos")]
+    let screen_recording_granted = crate::macos_capture::has_screen_recording_permission();
+    #[cfg(not(target_os = "macos"))]
+    let screen_recording_granted = true;
+
+    let monitors = app.available_monitors().unwrap_or_default();
+    let displays_summary: Vec<String> = monitors
+        .iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            let sz = m.size();
+            let pos = m.position();
+            let sf = m.scale_factor();
+            format!(
+                "Display {}: {}x{} @ {:.2}x (origin {}, {})",
+                idx + 1,
+                sz.width,
+                sz.height,
+                sf,
+                pos.x,
+                pos.y
+            )
+        })
+        .collect();
+
+    SystemStatus {
+        platform: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        screen_recording_granted,
+        display_count: monitors.len(),
+        displays_summary,
+    }
+}
+
+#[tauri::command]
+pub fn open_screen_recording_settings_cmd() {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = crate::macos_capture::request_screen_recording_permission();
+        crate::macos_capture::open_screen_recording_settings();
+    }
+}
+
+/// Generates a privacy-safe diagnostics summary (zero usernames, file paths, or personal data)
+/// for bug reports.
+#[tauri::command]
+pub fn get_diagnostics_info(app: AppHandle, state: State<'_, AppState>) -> String {
+    let status = get_system_status(app);
+    let settings = state.settings().unwrap_or_default();
+    let displays = if status.displays_summary.is_empty() {
+        "  (none reported)".to_string()
+    } else {
+        status
+            .displays_summary
+            .iter()
+            .map(|d| format!("  - {d}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    format!(
+        "Klippr Diagnostics (privacy-safe)\n\
+         - Version: v{}\n\
+         - OS / Arch: {} / {}\n\
+         - Screen Recording Permission: {}\n\
+         - Displays ({}):\n{}\n\
+         - Theme: {} | 1x Copy: {} | Instant Copy: {} | Auto-Save: {} (limit: {}) | Autostart: {}\n\
+         - Shortcuts: Area={}, Scroll={}",
+        status.app_version,
+        status.platform,
+        status.arch,
+        if status.screen_recording_granted {
+            "Granted"
+        } else {
+            "Not granted"
+        },
+        status.display_count,
+        displays,
+        settings.theme,
+        settings.copy_at_1x,
+        settings.instant_copy_skip_editor,
+        settings.auto_save,
+        if settings.history_retention_count == 0 {
+            "unlimited".to_string()
+        } else {
+            settings.history_retention_count.to_string()
+        },
+        settings.launch_at_login,
+        settings.area_shortcut,
+        settings.scroll_shortcut,
+    )
 }
 
 #[tauri::command]

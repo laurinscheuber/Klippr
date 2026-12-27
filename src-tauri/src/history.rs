@@ -150,6 +150,55 @@ pub fn delete_history_file(folder: &Path, filename: &str) -> Result<(), String> 
     Ok(())
 }
 
+/// Removes the oldest auto-saved `Klippr-*.png` files beyond `max_count` (when `max_count > 0`).
+pub fn enforce_history_retention(folder: &Path, max_count: u32) -> usize {
+    if max_count == 0 {
+        return 0;
+    }
+    let limit = max_count as usize;
+    let Ok(entries) = fs::read_dir(folder) else {
+        return 0;
+    };
+
+    let mut klippr_files: Vec<(u64, String, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let path = e.path();
+            if !path.is_file() {
+                return None;
+            }
+            let name = path.file_name()?.to_str()?.to_string();
+            if !name.starts_with("Klippr-") || !name.to_ascii_lowercase().ends_with(".png") {
+                return None;
+            }
+            let created_ms = e
+                .metadata()
+                .ok()?
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            Some((created_ms, name, path))
+        })
+        .collect();
+
+    if klippr_files.len() <= limit {
+        return 0;
+    }
+
+    // Sort newest first so we keep the latest `limit` captures.
+    klippr_files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+    let mut removed = 0;
+    for (_, _, path) in klippr_files.into_iter().skip(limit) {
+        if fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 pub fn open_folder_in_os(folder: &Path) -> Result<(), String> {
     fs::create_dir_all(folder)
         .map_err(|e| format!("Failed to create folder '{}': {e}", folder.display()))?;
@@ -225,5 +274,31 @@ mod tests {
         assert!(resolve_safe_history_path(dir, "sub\\file.png").is_err());
         assert!(resolve_safe_history_path(dir, "").is_err());
         assert!(resolve_safe_history_path(dir, "Klippr-20261208-154500.png").is_ok());
+    }
+
+    #[test]
+    fn enforces_history_retention_keeps_newest_and_ignores_custom_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "klippr-retention-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create test dir");
+
+        for i in 1..=5 {
+            fs::write(dir.join(format!("Klippr-20261227-10000{i}.png")), b"png").unwrap();
+        }
+        // User's unrelated file must never be pruned.
+        fs::write(dir.join("notes.png"), b"keep").unwrap();
+
+        let removed = enforce_history_retention(&dir, 3);
+        assert_eq!(removed, 2);
+        assert!(dir.join("notes.png").exists());
+        assert!(dir.join("Klippr-20261227-100005.png").exists());
+        assert!(dir.join("Klippr-20261227-100004.png").exists());
+        assert!(dir.join("Klippr-20261227-100003.png").exists());
+        assert!(!dir.join("Klippr-20261227-100001.png").exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

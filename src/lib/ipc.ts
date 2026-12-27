@@ -5,6 +5,7 @@ import type {
   EditorImageMetadata,
   HistoryItem,
   ScrollProgress,
+  SystemStatus,
 } from "../types/capture";
 import type { AppSettings } from "../types/settings";
 
@@ -181,6 +182,18 @@ export async function revealHistoryItem(filename: string): Promise<void> {
 
 export async function getAppVersion(): Promise<string> {
   return invoke<string>("get_app_version");
+}
+
+export async function getSystemStatus(): Promise<SystemStatus> {
+  return invoke<SystemStatus>("get_system_status");
+}
+
+export async function openScreenRecordingSettings(): Promise<void> {
+  return invoke<void>("open_screen_recording_settings_cmd");
+}
+
+export async function getDiagnosticsInfo(): Promise<string> {
+  return invoke<string>("get_diagnostics_info");
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

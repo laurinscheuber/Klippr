@@ -22,6 +22,16 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub const SCREEN_RECORDING_DENIED_PREFIX: &str = "MACOS_SCREEN_RECORDING_DENIED:";
 
+/// Non-prompting check for macOS Screen Recording TCC permission (safe for onboarding UI).
+pub fn has_screen_recording_permission() -> bool {
+    CGPreflightScreenCaptureAccess()
+}
+
+/// Triggers the native macOS Screen Recording permission registration prompt.
+pub fn request_screen_recording_permission() -> bool {
+    CGRequestScreenCaptureAccess()
+}
+
 /// Checks macOS Screen Recording TCC authorization before capturing.
 /// When denied, calls `CGRequestScreenCaptureAccess()` so macOS registers the app in
 /// System Settings → Privacy & Security → Screen & System Audio Recording, and returns

@@ -70,3 +70,12 @@ export interface HistoryItem {
   createdMs: number;
   sizeBytes: number;
 }
+
+export interface SystemStatus {
+  platform: string;
+  arch: string;
+  appVersion: string;
+  screenRecordingGranted: boolean;
+  displayCount: number;
+  displaysSummary: string[];
+}

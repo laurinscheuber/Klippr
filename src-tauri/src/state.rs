@@ -4,10 +4,22 @@ use std::sync::{Arc, Mutex};
 
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
-use tauri::{PhysicalPosition, PhysicalSize};
+use tauri::menu::MenuItem;
+use tauri::Wry;
 
 use crate::settings::AppSettings;
 use crate::stitch::ScrollStitcher;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemStatus {
+    pub platform: String,
+    pub arch: String,
+    pub app_version: String,
+    pub screen_recording_granted: bool,
+    pub display_count: usize,
+    pub displays_summary: Vec<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,8 +90,6 @@ pub struct ScrollProgress {
 
 pub struct ScreenCapture {
     pub display_id: Option<u32>,
-    pub monitor_pos: PhysicalPosition<i32>,
-    pub monitor_size: PhysicalSize<u32>,
     pub metadata: CaptureMetadata,
     pub rgba: RgbaImage,
     pub png_bytes: Vec<u8>,
@@ -111,6 +121,8 @@ pub struct AppStateInner {
     pub editor_capture: Option<EditorCapture>,
     pub scroll_session: Option<ScrollSession>,
     pub pinned_images: HashMap<String, PinCapture>,
+    pub tray_area_item: Option<MenuItem<Wry>>,
+    pub tray_scroll_item: Option<MenuItem<Wry>>,
     pub is_capturing: bool,
     pub settings: AppSettings,
 }

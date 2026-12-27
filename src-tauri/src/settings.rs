@@ -27,6 +27,9 @@ pub struct AppSettings {
     pub check_updates_on_launch: bool,
     pub area_shortcut: String,
     pub scroll_shortcut: String,
+    pub has_completed_onboarding: bool,
+    /// Maximum number of auto-saved PNG captures to keep (`0` = unlimited).
+    pub history_retention_count: u32,
 }
 
 impl Default for AppSettings {
@@ -49,6 +52,8 @@ impl Default for AppSettings {
             check_updates_on_launch: true,
             area_shortcut: DEFAULT_AREA_SHORTCUT.to_string(),
             scroll_shortcut: DEFAULT_SCROLL_SHORTCUT.to_string(),
+            has_completed_onboarding: false,
+            history_retention_count: 100,
         }
     }
 }
@@ -76,11 +81,25 @@ pub fn ensure_folder_exists(path: &Path) -> Result<(), String> {
 
 pub fn load_settings(app: &AppHandle) -> AppSettings {
     let fallback_folder = default_save_folder(app);
-    let mut settings = settings_file_path(app)
+    let existing_raw = settings_file_path(app)
         .ok()
-        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|path| fs::read_to_string(path).ok());
+
+    let had_existing_settings = existing_raw.is_some();
+    let raw_mentions_onboarding = existing_raw
+        .as_deref()
+        .map(|s| s.contains("hasCompletedOnboarding"))
+        .unwrap_or(false);
+
+    let mut settings = existing_raw
         .and_then(|raw| serde_json::from_str::<AppSettings>(&raw).ok())
         .unwrap_or_default();
+
+    // Existing upgraders from v0.1–v0.3 already set up Klippr; only show the
+    // welcome wizard automatically on brand-new installations.
+    if had_existing_settings && !raw_mentions_onboarding {
+        settings.has_completed_onboarding = true;
+    }
 
     if settings.save_folder.trim().is_empty() {
         settings.save_folder = fallback_folder.to_string_lossy().into_owned();

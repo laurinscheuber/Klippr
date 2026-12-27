@@ -21,20 +21,52 @@ const MENU_SETTINGS: &str = "settings";
 const MENU_CHECK_UPDATES: &str = "check_updates";
 const MENU_QUIT: &str = "quit";
 
-pub fn setup_tray(app: &AppHandle, area_shortcut: &str, scroll_shortcut: &str) -> tauri::Result<()> {
-    let area_label = format!(
+pub fn format_area_menu_label(shortcut: &str) -> String {
+    format!(
         "Capture Area ({})",
-        crate::shortcuts::format_shortcut_label(area_shortcut)
-    );
-    let scroll_label = format!(
+        crate::shortcuts::format_shortcut_label(shortcut)
+    )
+}
+
+pub fn format_scroll_menu_label(shortcut: &str) -> String {
+    format!(
         "Capture Scrolling ({})",
-        crate::shortcuts::format_shortcut_label(scroll_shortcut)
-    );
+        crate::shortcuts::format_shortcut_label(shortcut)
+    )
+}
+
+/// Updates tray menu shortcut labels live when the user rebinds global hotkeys in Settings.
+pub fn update_tray_shortcuts(app: &AppHandle, area_shortcut: &str, scroll_shortcut: &str) {
+    let state = app.state::<AppState>();
+    let (area_item, scroll_item) = match state.inner.lock() {
+        Ok(guard) => (guard.tray_area_item.clone(), guard.tray_scroll_item.clone()),
+        Err(_) => return,
+    };
+
+    if let Some(item) = area_item {
+        let _ = item.set_text(format_area_menu_label(area_shortcut));
+    }
+    if let Some(item) = scroll_item {
+        let _ = item.set_text(format_scroll_menu_label(scroll_shortcut));
+    }
+}
+
+pub fn setup_tray(app: &AppHandle, area_shortcut: &str, scroll_shortcut: &str) -> tauri::Result<()> {
+    let area_label = format_area_menu_label(area_shortcut);
+    let scroll_label = format_scroll_menu_label(scroll_shortcut);
 
     let capture_area_item =
         MenuItem::with_id(app, MENU_CAPTURE_AREA, area_label, true, None::<&str>)?;
     let capture_scroll_item =
         MenuItem::with_id(app, MENU_CAPTURE_SCROLL, scroll_label, true, None::<&str>)?;
+
+    {
+        let state = app.state::<AppState>();
+        if let Ok(mut guard) = state.inner.lock() {
+            guard.tray_area_item = Some(capture_area_item.clone());
+            guard.tray_scroll_item = Some(capture_scroll_item.clone());
+        };
+    }
     let capture_fullscreen_item = MenuItem::with_id(
         app,
         MENU_CAPTURE_FULLSCREEN,
