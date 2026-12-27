@@ -1,12 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#181e2e" />
-      <stop offset="100%" stop-color="#0f121c" />
+    <linearGradient id="bg" x1="32" y1="3" x2="32" y2="61" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b2438" />
+      <stop offset="55%" stop-color="#111624" />
+      <stop offset="100%" stop-color="#090c14" />
+    </linearGradient>
+    <radialGradient id="glow" cx="32" cy="32" r="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rim" x1="32" y1="3" x2="32" y2="61" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.3" />
+    </linearGradient>
+    <linearGradient id="lens" x1="27" y1="27" x2="37" y2="37" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7dd3fc" />
+      <stop offset="50%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg)" stroke="#334155" stroke-width="1.5" />
-  <path d="M18 25V20a2 2 0 0 1 2-2h5M46 25V20a2 2 0 0 0-2-2h-5M18 39v5a2 2 0 0 0 2 2h5M46 39v5a2 2 0 0 1-2 2h-5" stroke="#f4f7ff" stroke-width="3.2" stroke-linecap="round" />
-  <circle cx="32" cy="32" r="4.2" fill="#38bdf8" />
-  <path d="M32 21v4M32 39v4M21 32h4M39 32h4" stroke="#7dd3fc" stroke-width="2" stroke-linecap="round" />
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#bg)" />
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#glow)" />
+  <rect x="3.75" y="3.75" width="56.5" height="56.5" rx="13.25" stroke="url(#rim)" stroke-width="1.5" />
+  <path
+    d="M16 25V19.5C16 17.567 17.567 16 19.5 16H25M48 25V19.5C48 17.567 46.433 16 44.5 16H39M16 39V44.5C16 46.433 17.567 48 19.5 48H25M48 39V44.5C48 46.433 46.433 48 44.5 48H39"
+    stroke="#f8fafc"
+    stroke-width="3.7"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M32 19.5V24M32 40V44.5M19.5 32H24M40 32H44.5"
+    stroke="#7dd3fc"
+    stroke-width="2.3"
+    stroke-linecap="round"
+  />
+  <circle cx="32" cy="32" r="4.5" fill="url(#lens)" />
+  <circle cx="30.8" cy="30.8" r="1.2" fill="#e0f2fe" fill-opacity="0.9" />
 </svg>

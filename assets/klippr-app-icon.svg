@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <!-- Deep optical obsidian squircle surface -->
+    <linearGradient id="bg" x1="512" y1="84" x2="512" y2="940" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b2438" />
+      <stop offset="52%" stop-color="#111624" />
+      <stop offset="100%" stop-color="#090c14" />
+    </linearGradient>
+
+    <!-- Subtle metallic glass rim -->
+    <linearGradient id="rim" x1="512" y1="84" x2="512" y2="940" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.42" />
+      <stop offset="50%" stop-color="#475569" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.28" />
+    </linearGradient>
+
+    <!-- Optical cyan reticle glow -->
+    <radialGradient id="reticleGlow" cx="512" cy="512" r="290" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34" />
+      <stop offset="45%" stop-color="#0ea5e9" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Crisp top optical sheen -->
+    <radialGradient id="topSheen" cx="512" cy="140" r="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.09" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Viewfinder corner bracket gradient -->
+    <linearGradient id="bracket" x1="512" y1="248" x2="512" y2="776" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+
+    <!-- Cyan center lens gradient -->
+    <linearGradient id="lens" x1="452" y1="452" x2="572" y2="572" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7dd3fc" />
+      <stop offset="45%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Main macOS-proportioned squircle container -->
+  <rect x="84" y="84" width="856" height="856" rx="196" fill="url(#bg)" />
+  <rect x="84" y="84" width="856" height="856" rx="196" fill="url(#topSheen)" />
+  <rect x="84" y="84" width="856" height="856" rx="196" fill="url(#reticleGlow)" />
+  <rect x="92" y="92" width="840" height="840" rx="188" stroke="url(#rim)" stroke-width="10" />
+
+  <!-- Subtle inner precision framing ring -->
+  <rect x="196" y="196" width="632" height="632" rx="112" stroke="#38bdf8" stroke-opacity="0.08" stroke-width="4" />
+
+  <!-- Four signature Klippr viewfinder corner brackets -->
+  <path
+    d="M276 410V322C276 296.595 296.595 276 322 276H410M748 410V322C748 296.595 727.405 276 702 276H614M276 614V702C276 727.405 296.595 748 322 748H410M748 614V702C748 727.405 727.405 748 702 748H614"
+    stroke="url(#bracket)"
+    stroke-width="56"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Four cyan optical crosshair ticks -->
+  <path
+    d="M512 318V394M512 630V706M318 512H394M630 512H706"
+    stroke="#7dd3fc"
+    stroke-opacity="0.92"
+    stroke-width="34"
+    stroke-linecap="round"
+  />
+
+  <!-- Signature luminous cyan focal reticle -->
+  <circle cx="512" cy="512" r="78" fill="#38bdf8" fill-opacity="0.22" />
+  <circle cx="512" cy="512" r="56" fill="url(#lens)" />
+  <circle cx="496" cy="496" r="16" fill="#e0f2fe" fill-opacity="0.85" />
+</svg>
