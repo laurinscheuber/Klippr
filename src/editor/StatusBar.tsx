@@ -20,6 +20,7 @@ const TOOL_HINTS: Record<ToolType, string> = {
   select: "Click to select · Drag handles to resize · Double-click text to edit",
   arrow: "Drag to draw arrow · Hold Shift to snap 45°",
   rect: "Drag to draw frame · Toggle Highlight in style pill",
+  ellipse: "Drag to draw circle/ellipse · Toggle Highlight in style pill",
   pen: "Drag to sketch freehand · Smooth rounded strokes",
   highlighter: "Drag to highlight text or code cleanly",
   step: "Click anywhere to stamp numbered 1, 2, 3… step badges",

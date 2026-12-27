@@ -197,6 +197,31 @@ export const IconRect: React.FC<KlipprIconProps> = ({
   </svg>
 );
 
+/** Crisp Circle / Ellipse callout shape */
+export const IconEllipse: React.FC<KlipprIconProps> = ({
+  className = "h-4 w-4",
+  active,
+}) => (
+  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className={className}>
+    <ellipse
+      cx="10"
+      cy="10"
+      rx="6.7"
+      ry="5.5"
+      fill={active ? "rgba(56,189,248,0.16)" : "none"}
+      stroke="currentColor"
+      strokeWidth="1.8"
+    />
+    <circle
+      cx="10"
+      cy="10"
+      r="1.4"
+      fill={active ? "#38bdf8" : "currentColor"}
+      fillOpacity={active ? 1 : 0.4}
+    />
+  </svg>
+);
+
 /** Smooth freehand precision pen */
 export const IconPen: React.FC<KlipprIconProps> = ({
   className = "h-4 w-4",

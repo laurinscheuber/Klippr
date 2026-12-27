@@ -8,6 +8,7 @@ import {
   type Annotation,
   type BeautifyConfig,
   type CropRect,
+  type RedactMode,
   type ToolType,
 } from "../types/annotations";
 
@@ -27,6 +28,8 @@ interface StyleBarProps {
   onToggleTextBadge: () => void;
   rectHighlight: boolean;
   onToggleRectHighlight: () => void;
+  redactMode: RedactMode;
+  onSelectRedactMode: (mode: RedactMode) => void;
   nextStepNumber: number;
   onResetStepNumber: () => void;
   beautify: BeautifyConfig;
@@ -60,6 +63,8 @@ export const StyleBar: React.FC<StyleBarProps> = ({
   onToggleTextBadge,
   rectHighlight,
   onToggleRectHighlight,
+  redactMode,
+  onSelectRedactMode,
   nextStepNumber,
   onResetStepNumber,
   beautify,
@@ -145,8 +150,11 @@ export const StyleBar: React.FC<StyleBarProps> = ({
     activeTool === "blur" || selectedAnnotationType === "blur";
   const isStepContext =
     activeTool === "step" || selectedAnnotationType === "step";
-  const isRectContext =
-    activeTool === "rect" || selectedAnnotationType === "rect";
+  const isRectOrEllipseContext =
+    activeTool === "rect" ||
+    activeTool === "ellipse" ||
+    selectedAnnotationType === "rect" ||
+    selectedAnnotationType === "ellipse";
 
   return (
     <div className="pointer-events-none fixed bottom-10 left-1/2 z-30 max-w-[calc(100vw-24px)] -translate-x-1/2">
@@ -366,30 +374,58 @@ export const StyleBar: React.FC<StyleBarProps> = ({
               </div>
             )}
 
-            {/* Blur Block Size Labels */}
+            {/* Blur / Solid Redact Controls */}
             {isBlurContext && (
-              <div
-                className="flex shrink-0 items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-white/6"
-                aria-label="Mosaic block size"
-              >
-                {STROKE_WIDTHS.map((width, idx) => {
-                  const active = strokeWidth === width;
-                  return (
+              <>
+                <div
+                  className="flex shrink-0 items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-white/6"
+                  aria-label="Redaction style"
+                >
+                  {(["mosaic", "solid"] as RedactMode[]).map((mode) => (
                     <button
-                      key={width}
+                      key={mode}
                       type="button"
-                      onClick={() => onSelectStrokeWidth(width)}
-                      className={`klippr-press rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                        active
+                      aria-pressed={redactMode === mode}
+                      onClick={() => onSelectRedactMode(mode)}
+                      className={`klippr-press rounded-md px-2 py-0.5 text-[11px] font-medium capitalize ${
+                        redactMode === mode
                           ? "bg-white text-sky-600 shadow-xs dark:bg-sky-500/20 dark:text-sky-300 dark:shadow-none"
                           : "text-slate-500 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                       }`}
                     >
-                      {BLUR_LABELS[idx] ?? `${width}`}
+                      {mode}
                     </button>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+
+                {redactMode === "mosaic" && (
+                  <>
+                    <span className="h-4 w-px shrink-0 bg-slate-200 dark:bg-white/12" />
+                    <div
+                      className="flex shrink-0 items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-white/6"
+                      aria-label="Mosaic block size"
+                    >
+                      {STROKE_WIDTHS.map((width, idx) => {
+                        const active = strokeWidth === width;
+                        return (
+                          <button
+                            key={width}
+                            type="button"
+                            onClick={() => onSelectStrokeWidth(width)}
+                            className={`klippr-press rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                              active
+                                ? "bg-white text-sky-600 shadow-xs dark:bg-sky-500/20 dark:text-sky-300 dark:shadow-none"
+                                : "text-slate-500 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                            }`}
+                          >
+                            {BLUR_LABELS[idx] ?? `${width}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </>
             )}
 
             {/* Stroke Width Dots (Arrow / Rect / Pen / Highlighter) */}
@@ -425,12 +461,12 @@ export const StyleBar: React.FC<StyleBarProps> = ({
               </div>
             )}
 
-            {/* Highlight fill toggle for Rectangle */}
-            {isRectContext && (
+            {/* Highlight fill toggle for Rectangle / Ellipse */}
+            {isRectOrEllipseContext && (
               <button
                 type="button"
                 aria-pressed={rectHighlight}
-                title="Toggle subtle highlight fill inside rectangle"
+                title="Toggle subtle highlight fill inside shape"
                 onClick={onToggleRectHighlight}
                 className={`klippr-press shrink-0 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
                   rectHighlight

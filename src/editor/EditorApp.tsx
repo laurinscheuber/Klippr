@@ -17,6 +17,7 @@ import {
   deleteHistoryItem,
   extractTextFromImage,
   getAppVersion,
+  getDiagnosticsInfo,
   getEditorImageBlobUrl,
   getEditorState,
   getSettings,
@@ -43,6 +44,8 @@ import {
   type Annotation,
   type BeautifyConfig,
   type CropRect,
+  type ExportFormat,
+  type RedactMode,
   type ToolType,
 } from "../types/annotations";
 import {
@@ -66,6 +69,8 @@ import {
   type AnnotationCanvasHandle,
 } from "./AnnotationCanvas";
 import { HistorySidebar } from "./HistorySidebar";
+import { OcrModal } from "./OcrModal";
+import { OnboardingModal } from "./OnboardingModal";
 import { SettingsModal } from "./SettingsModal";
 import { StatusBar } from "./StatusBar";
 import { StyleBar, type CropAspectRatio } from "./StyleBar";
@@ -73,6 +78,20 @@ import { Toast, type ToastMessage } from "./Toast";
 import { Toolbar } from "./Toolbar";
 
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
+
+interface CanvasSnapshot {
+  annotations: Annotation[];
+  image: HTMLImageElement | null;
+  metadata: EditorImageMetadata | null;
+  wasCropped: boolean;
+}
+
+const EMPTY_SNAPSHOT: CanvasSnapshot = {
+  annotations: [],
+  image: null,
+  metadata: null,
+  wasCropped: false,
+};
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const base64 = dataUrl.split(",")[1] ?? dataUrl;
@@ -84,7 +103,7 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   return bytes;
 }
 
-function buildDefaultFilename(): string {
+function buildDefaultFilename(format: ExportFormat = "png"): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp = [
@@ -96,7 +115,13 @@ function buildDefaultFilename(): string {
     pad(now.getMinutes()),
     pad(now.getSeconds()),
   ].join("");
-  return `Klippr-${stamp}.png`;
+  const ext = format === "jpeg" ? "jpg" : format;
+  return `Klippr-${stamp}.${ext}`;
+}
+
+function replaceExtension(filename: string, format: ExportFormat): string {
+  const ext = format === "jpeg" ? "jpg" : format;
+  return filename.replace(/\.[^.]+$/, `.${ext}`);
 }
 
 function makeAspectCropRect(
@@ -117,8 +142,7 @@ function makeAspectCropRect(
     };
   }
 
-  const ratio =
-    aspect === "16:9" ? 16 / 9 : aspect === "4:3" ? 4 / 3 : 1;
+  const ratio = aspect === "16:9" ? 16 / 9 : aspect === "4:3" ? 4 / 3 : 1;
 
   let w = maxW;
   let h = Math.round(w / ratio);
@@ -139,27 +163,27 @@ export const EditorApp: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState<string>("0.3.0");
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+  const [ocrText, setOcrText] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState<string>("0.4.0");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
     null,
   );
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
 
-  const [metadata, setMetadata] = useState<EditorImageMetadata | null>(null);
-  const [baseImage, setBaseImage] = useState<HTMLImageElement | null>(null);
   const [activeTool, setActiveTool] = useState<ToolType>("arrow");
   const [color, setColor] = useState<string>(COLOR_SWATCHES[0].value);
   const [strokeWidth, setStrokeWidth] = useState<number>(4);
   const [textSize, setTextSize] = useState<number>(20);
   const [textBadge, setTextBadge] = useState<boolean>(false);
   const [rectHighlight, setRectHighlight] = useState<boolean>(false);
+  const [redactMode, setRedactMode] = useState<RedactMode>("mosaic");
   const [nextStepNumber, setNextStepNumber] = useState<number>(1);
   const [beautify, setBeautify] = useState<BeautifyConfig>(DEFAULT_BEAUTIFY);
   const [zoom, setZoom] = useState<number | null>(null);
   const [effectiveZoomPercent, setEffectiveZoomPercent] = useState<number>(100);
   const [cropRect, setCropRect] = useState<CropRect | null>(null);
   const [cropAspect, setCropAspect] = useState<CropAspectRatio>("free");
-  const [wasCropped, setWasCropped] = useState<boolean>(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isEditingText, setIsEditingText] = useState<boolean>(false);
@@ -167,15 +191,32 @@ export const EditorApp: React.FC = () => {
   const [isRunningOcr, setIsRunningOcr] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  // Unified Undo/Redo history covering BOTH annotations and Post-Capture Crop!
   const {
-    state: annotations,
-    set: setAnnotations,
+    state: canvasState,
+    set: setCanvasState,
     undo,
     redo,
     reset: resetHistory,
     canUndo,
     canRedo,
-  } = useHistory<Annotation[]>([]);
+  } = useHistory<CanvasSnapshot>(EMPTY_SNAPSHOT);
+
+  const annotations = canvasState.annotations;
+  const baseImage = canvasState.image;
+  const metadata = canvasState.metadata;
+  const wasCropped = canvasState.wasCropped;
+
+  const setAnnotations = useCallback(
+    (updater: Annotation[] | ((prev: Annotation[]) => Annotation[])) => {
+      setCanvasState((prev) => ({
+        ...prev,
+        annotations:
+          typeof updater === "function" ? updater(prev.annotations) : updater,
+      }));
+    },
+    [setCanvasState],
+  );
 
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   const prevToolBeforeCropRef = useRef<ToolType>("arrow");
@@ -251,7 +292,6 @@ export const EditorApp: React.FC = () => {
         setSettings(persisted);
         return null;
       } catch (err) {
-        // Revert optimistic update if backend rejected (e.g. OS hotkey conflict).
         settingsRef.current = prev;
         setSettings(prev);
         const msg = typeof err === "string" ? err : String(err);
@@ -277,14 +317,11 @@ export const EditorApp: React.FC = () => {
         return;
       }
       activeCaptureIdRef.current = meta.captureId;
-      setMetadata(meta);
       setSelectedId(null);
       setNextStepNumber(1);
       setZoom(null);
       setCropRect(null);
-      setWasCropped(false);
       setBeautify((prev) => ({ ...prev, enabled: false }));
-      resetHistory([]);
       applyToolSettings(settingsRef.current);
 
       try {
@@ -301,7 +338,12 @@ export const EditorApp: React.FC = () => {
             URL.revokeObjectURL(blobUrlRef.current);
           }
           blobUrlRef.current = url;
-          setBaseImage(img);
+          resetHistory({
+            annotations: [],
+            image: img,
+            metadata: meta,
+            wasCropped: false,
+          });
         };
         img.onerror = () => {
           URL.revokeObjectURL(url);
@@ -349,7 +391,7 @@ export const EditorApp: React.FC = () => {
     const unlisteners: Array<() => void> = [];
 
     const init = async () => {
-      const version = await getAppVersion().catch(() => "0.3.0");
+      const version = await getAppVersion().catch(() => "0.4.0");
       if (mounted) {
         setAppVersion(version);
       }
@@ -359,6 +401,9 @@ export const EditorApp: React.FC = () => {
         settingsRef.current = loaded;
         setSettings(loaded);
         applyToolSettings(loaded);
+        if (!loaded.hasCompletedOnboarding) {
+          setIsOnboardingOpen(true);
+        }
         if (loaded.checkUpdatesOnLaunch) {
           window.setTimeout(() => {
             if (mounted) {
@@ -489,6 +534,7 @@ export const EditorApp: React.FC = () => {
     setActiveTool(prevToolBeforeCropRef.current || "arrow");
   }, []);
 
+  // Post-Capture Crop recorded inside Undo/Redo history so Cmd/Ctrl+Z cleanly reverses crops!
   const handleApplyCrop = useCallback(() => {
     if (!baseImage || !metadata || !cropRect) return;
     const cx = Math.max(0, Math.round(cropRect.x));
@@ -507,19 +553,20 @@ export const EditorApp: React.FC = () => {
 
     const nextImg = new window.Image();
     nextImg.onload = () => {
-      setBaseImage(nextImg);
       const dpr = Math.max(1, metadata.scaleFactor);
-      setMetadata({
+      const nextMeta: EditorImageMetadata = {
         ...metadata,
         physicalWidth: cw,
         physicalHeight: ch,
         logicalWidth: cw / dpr,
         logicalHeight: ch / dpr,
-      });
+      };
 
-      // Shift existing annotations cleanly so they stay aligned to the cropped content.
-      setAnnotations((prev) =>
-        prev.map((ann) => {
+      setCanvasState((prev) => ({
+        image: nextImg,
+        metadata: nextMeta,
+        wasCropped: true,
+        annotations: prev.annotations.map((ann) => {
           if (ann.type === "arrow") {
             const [x1, y1, x2, y2] = ann.points;
             return {
@@ -539,16 +586,15 @@ export const EditorApp: React.FC = () => {
             y: ann.y - cy,
           };
         }),
-      );
+      }));
 
-      setWasCropped(true);
       setCropRect(null);
       setZoom(null);
       setActiveTool(prevToolBeforeCropRef.current || "arrow");
-      showToast(`Cropped to ${cw} × ${ch} px`);
+      showToast(`Cropped to ${cw} × ${ch} px (${isMac ? "⌘Z" : "Ctrl+Z"} to undo)`);
     };
     nextImg.src = croppedDataUrl;
-  }, [baseImage, cropRect, metadata, setAnnotations, showToast]);
+  }, [baseImage, cropRect, isMac, metadata, setCanvasState, showToast]);
 
   const handleToggleRectHighlight = useCallback(() => {
     setRectHighlight((prev) => {
@@ -556,9 +602,38 @@ export const EditorApp: React.FC = () => {
       if (settingsRef.current.rememberLastTool) {
         void patchSettings({ lastRectHighlight: next });
       }
+      if (selectedId) {
+        setAnnotations((items) =>
+          items.map((item) =>
+            item.id === selectedId &&
+            (item.type === "rect" || item.type === "ellipse")
+              ? {
+                  ...item,
+                  fill: next ? `${item.stroke}26` : "transparent",
+                }
+              : item,
+          ),
+        );
+      }
       return next;
     });
-  }, [patchSettings]);
+  }, [patchSettings, selectedId, setAnnotations]);
+
+  const handleSelectRedactMode = useCallback(
+    (nextMode: RedactMode) => {
+      setRedactMode(nextMode);
+      if (selectedId) {
+        setAnnotations((items) =>
+          items.map((item) =>
+            item.id === selectedId && item.type === "blur"
+              ? { ...item, mode: nextMode }
+              : item,
+          ),
+        );
+      }
+    },
+    [selectedId, setAnnotations],
+  );
 
   const handleToggleTextBadge = useCallback(() => {
     setTextBadge((prev) => {
@@ -642,7 +717,7 @@ export const EditorApp: React.FC = () => {
           ) {
             return { ...item, stroke: nextColor };
           }
-          if (item.type === "rect") {
+          if (item.type === "rect" || item.type === "ellipse") {
             const hasFill = item.fill !== "transparent";
             return {
               ...item,
@@ -675,6 +750,7 @@ export const EditorApp: React.FC = () => {
           if (
             item.type === "arrow" ||
             item.type === "rect" ||
+            item.type === "ellipse" ||
             item.type === "pen"
           ) {
             return { ...item, strokeWidth: scaled };
@@ -727,16 +803,15 @@ export const EditorApp: React.FC = () => {
       closeAfterCopyTimerRef.current = null;
     }
     setIsSettingsOpen(false);
+    setOcrText(null);
     setSelectedId(null);
     setCropRect(null);
-    resetHistory([]);
+    resetHistory(EMPTY_SNAPSHOT);
     activeCaptureIdRef.current = null;
     if (blobUrlRef.current) {
       URL.revokeObjectURL(blobUrlRef.current);
       blobUrlRef.current = null;
     }
-    setBaseImage(null);
-    setMetadata(null);
     await closeEditor().catch((err) => {
       console.error("[klippr] close_editor failed:", err);
     });
@@ -789,35 +864,49 @@ export const EditorApp: React.FC = () => {
     wasCropped,
   ]);
 
-  const handleSave = useCallback(async () => {
-    if (!canvasRef.current || isExporting) return;
-    canvasRef.current.commitPendingText();
-    setIsExporting(true);
-    try {
-      const dataUrl = canvasRef.current.exportPngDataUrl();
-      if (!dataUrl) {
-        showToast("Nothing to save yet", "error");
-        return;
+  const handleSave = useCallback(
+    async (format: ExportFormat = "png") => {
+      if (!canvasRef.current || isExporting) return;
+      canvasRef.current.commitPendingText();
+      setIsExporting(true);
+      try {
+        const dataUrl = canvasRef.current.exportImageDataUrl(format, 0.92);
+        if (!dataUrl) {
+          showToast("Nothing to save yet", "error");
+          return;
+        }
+
+        const filterMeta =
+          format === "jpeg"
+            ? { name: "JPEG Image", extensions: ["jpg", "jpeg"] }
+            : format === "webp"
+              ? { name: "WebP Image", extensions: ["webp"] }
+              : { name: "PNG Image", extensions: ["png"] };
+
+        const defaultName = metadata?.filename
+          ? replaceExtension(metadata.filename, format)
+          : buildDefaultFilename(format);
+
+        const filePath = await save({
+          title: `Save Screenshot (${format.toUpperCase()})`,
+          defaultPath: defaultName,
+          filters: [filterMeta],
+        });
+
+        if (!filePath) return;
+
+        const bytes = dataUrlToUint8Array(dataUrl);
+        await writeFile(filePath, bytes);
+        showToast(`Saved ${format.toUpperCase()}`);
+      } catch (err) {
+        console.error("[klippr] save image failed:", err);
+        showToast(`Failed to save ${format.toUpperCase()}`, "error");
+      } finally {
+        setIsExporting(false);
       }
-
-      const filePath = await save({
-        title: "Save Screenshot",
-        defaultPath: metadata?.filename ?? buildDefaultFilename(),
-        filters: [{ name: "PNG Image", extensions: ["png"] }],
-      });
-
-      if (!filePath) return;
-
-      const bytes = dataUrlToUint8Array(dataUrl);
-      await writeFile(filePath, bytes);
-      showToast("Saved PNG");
-    } catch (err) {
-      console.error("[klippr] save PNG failed:", err);
-      showToast("Failed to save PNG", "error");
-    } finally {
-      setIsExporting(false);
-    }
-  }, [isExporting, metadata?.filename, showToast]);
+    },
+    [isExporting, metadata?.filename, showToast],
+  );
 
   const handleRunOcr = useCallback(async () => {
     if (!canvasRef.current || isRunningOcr) return;
@@ -835,12 +924,7 @@ export const EditorApp: React.FC = () => {
         return;
       }
       await copyTextToClipboard(trimmed);
-      const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
-      showToast(
-        lines === 1
-          ? "Copied recognized text"
-          : `Copied ${lines} lines of text`,
-      );
+      setOcrText(trimmed);
     } catch (err) {
       console.error("[klippr] OCR failed:", err);
       showToast(typeof err === "string" ? err : "OCR failed", "error");
@@ -893,6 +977,29 @@ export const EditorApp: React.FC = () => {
     });
   }, [showToast]);
 
+  const handleCompleteOnboarding = useCallback(() => {
+    setIsOnboardingOpen(false);
+    if (!settingsRef.current.hasCompletedOnboarding) {
+      void patchSettings({ hasCompletedOnboarding: true });
+    }
+  }, [patchSettings]);
+
+  const handleCompleteOnboardingAndCapture = useCallback(() => {
+    handleCompleteOnboarding();
+    handleTriggerAreaCapture();
+  }, [handleCompleteOnboarding, handleTriggerAreaCapture]);
+
+  const handleCopyDiagnostics = useCallback(async () => {
+    try {
+      const info = await getDiagnosticsInfo();
+      await copyTextToClipboard(info);
+      showToast("Copied privacy-safe diagnostics");
+    } catch (err) {
+      console.error("[klippr] copy diagnostics failed:", err);
+      showToast("Failed to copy diagnostics", "error");
+    }
+  }, [showToast]);
+
   const handleSelectHistoryItem = useCallback(
     async (filename: string) => {
       try {
@@ -934,8 +1041,7 @@ export const EditorApp: React.FC = () => {
       try {
         await deleteHistoryItem(filename);
         if (metadata?.filename === filename) {
-          setMetadata(null);
-          setBaseImage(null);
+          resetHistory(EMPTY_SNAPSHOT);
           activeCaptureIdRef.current = null;
         }
         void refreshHistory();
@@ -944,7 +1050,7 @@ export const EditorApp: React.FC = () => {
         showToast("Failed to delete screenshot", "error");
       }
     },
-    [metadata?.filename, refreshHistory, showToast],
+    [metadata?.filename, refreshHistory, resetHistory, showToast],
   );
 
   const handleOpenFolder = useCallback(() => {
@@ -959,6 +1065,10 @@ export const EditorApp: React.FC = () => {
     const onKeyDown = (event: KeyboardEvent) => {
       const isMod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
+
+      if (isOnboardingOpen || ocrText !== null) {
+        return;
+      }
 
       if (isSettingsOpen) {
         if (event.key === "Escape") {
@@ -1039,7 +1149,7 @@ export const EditorApp: React.FC = () => {
 
       if (isMod && key === "s") {
         event.preventDefault();
-        void handleSave();
+        void handleSave("png");
         return;
       }
 
@@ -1071,12 +1181,13 @@ export const EditorApp: React.FC = () => {
         if (key === "v" || key === "1") handleSelectTool("select");
         else if (key === "a" || key === "2") handleSelectTool("arrow");
         else if (key === "r" || key === "3") handleSelectTool("rect");
-        else if (key === "p" || key === "4") handleSelectTool("pen");
-        else if (key === "h" || key === "5") handleSelectTool("highlighter");
-        else if (key === "n" || key === "6") handleSelectTool("step");
-        else if (key === "t" || key === "7") handleSelectTool("text");
-        else if (key === "b" || key === "8") handleSelectTool("blur");
-        else if (key === "c" || key === "9") handleSelectTool("crop");
+        else if (key === "e" || key === "4") handleSelectTool("ellipse");
+        else if (key === "p" || key === "5") handleSelectTool("pen");
+        else if (key === "h" || key === "6") handleSelectTool("highlighter");
+        else if (key === "n" || key === "7") handleSelectTool("step");
+        else if (key === "t" || key === "8") handleSelectTool("text");
+        else if (key === "b" || key === "9") handleSelectTool("blur");
+        else if (key === "c" || key === "0") handleSelectTool("crop");
         else if (key === "g" && baseImage) {
           setBeautify((prev) => ({ ...prev, enabled: !prev.enabled }));
         } else if (key === "o" && baseImage) {
@@ -1103,7 +1214,9 @@ export const EditorApp: React.FC = () => {
     handleZoomIn,
     handleZoomOut,
     isEditingText,
+    isOnboardingOpen,
     isSettingsOpen,
+    ocrText,
     redo,
     selectedId,
     undo,
@@ -1126,6 +1239,11 @@ export const EditorApp: React.FC = () => {
 
   const activeTextBadge =
     selectedAnnotation?.type === "text" ? !!selectedAnnotation.badge : textBadge;
+
+  const activeRedactMode: RedactMode =
+    selectedAnnotation?.type === "blur"
+      ? selectedAnnotation.mode ?? "mosaic"
+      : redactMode;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#090c13] dark:text-zinc-100">
@@ -1150,7 +1268,7 @@ export const EditorApp: React.FC = () => {
         isRunningOcr={isRunningOcr}
         onPin={() => void handlePin()}
         onCopy={() => void handleCopy()}
-        onSave={() => void handleSave()}
+        onSave={(format) => void handleSave(format)}
         onTriggerAreaCapture={handleTriggerAreaCapture}
         onTriggerScrollCapture={handleTriggerScrollCapture}
         onTriggerFullscreenCapture={handleTriggerFullscreenCapture}
@@ -1188,6 +1306,7 @@ export const EditorApp: React.FC = () => {
             textSize={activeLogicalTextSize}
             textBadge={activeTextBadge}
             rectHighlight={rectHighlight}
+            redactMode={activeRedactMode}
             nextStepNumber={nextStepNumber}
             onStepPlaced={() => setNextStepNumber((n) => n + 1)}
             beautify={beautify}
@@ -1297,6 +1416,8 @@ export const EditorApp: React.FC = () => {
           onToggleTextBadge={handleToggleTextBadge}
           rectHighlight={rectHighlight}
           onToggleRectHighlight={handleToggleRectHighlight}
+          redactMode={activeRedactMode}
+          onSelectRedactMode={handleSelectRedactMode}
           nextStepNumber={nextStepNumber}
           onResetStepNumber={() => setNextStepNumber(1)}
           beautify={beautify}
@@ -1340,7 +1461,29 @@ export const EditorApp: React.FC = () => {
         }}
         onUpdate={(patch) => patchSettings(patch)}
         onOpenFolder={handleOpenFolder}
+        onCopyDiagnostics={() => void handleCopyDiagnostics()}
+        onShowOnboarding={() => {
+          setIsSettingsOpen(false);
+          setIsOnboardingOpen(true);
+        }}
         onClose={() => setIsSettingsOpen(false)}
+      />
+
+      <OnboardingModal
+        isOpen={isOnboardingOpen}
+        settings={settings}
+        onUpdateSettings={patchSettings}
+        onCompleteAndCapture={handleCompleteOnboardingAndCapture}
+        onComplete={handleCompleteOnboarding}
+      />
+
+      <OcrModal
+        text={ocrText}
+        onCopyText={async (txt) => {
+          await copyTextToClipboard(txt);
+          showToast("Copied recognized text");
+        }}
+        onClose={() => setOcrText(null)}
       />
 
       <Toast toast={toast} />

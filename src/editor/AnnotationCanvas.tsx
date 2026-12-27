@@ -11,6 +11,7 @@ import type Konva from "konva";
 import {
   Arrow,
   Circle,
+  Ellipse,
   Group,
   Image as KonvaImage,
   Layer,
@@ -27,8 +28,11 @@ import {
   type BeautifyConfig,
   type BlurAnnotation,
   type CropRect,
+  type EllipseAnnotation,
+  type ExportFormat,
   type FreehandAnnotation,
   type RectAnnotation,
+  type RedactMode,
   type StepAnnotation,
   type TextAnnotation,
   type ToolType,
@@ -38,6 +42,7 @@ import type { CropAspectRatio } from "./StyleBar";
 
 export interface AnnotationCanvasHandle {
   exportPngDataUrl: () => string | null;
+  exportImageDataUrl: (format: ExportFormat, quality?: number) => string | null;
   exportBaseForOcrDataUrl: () => string | null;
   commitPendingText: () => void;
   startEditingSelectedText: () => void;
@@ -52,6 +57,7 @@ interface AnnotationCanvasProps {
   textSize: number;
   textBadge: boolean;
   rectHighlight: boolean;
+  redactMode: RedactMode;
   nextStepNumber: number;
   onStepPlaced: () => void;
   beautify: BeautifyConfig;
@@ -158,6 +164,7 @@ export const AnnotationCanvas = forwardRef<
       textSize,
       textBadge,
       rectHighlight,
+      redactMode,
       nextStepNumber,
       onStepPlaced,
       beautify,
@@ -435,6 +442,36 @@ export const AnnotationCanvas = forwardRef<
             openTextEditor(selectedAnnotation);
           }
         },
+        exportImageDataUrl: (format: ExportFormat, quality = 0.92) => {
+          const stage = stageRef.current;
+          if (!stage) return null;
+
+          const uiLayer = uiLayerRef.current;
+          const prevVisible = uiLayer?.visible() ?? true;
+          if (uiLayer) {
+            uiLayer.visible(false);
+            uiLayer.batchDraw();
+          }
+
+          try {
+            const mimeType =
+              format === "jpeg"
+                ? "image/jpeg"
+                : format === "webp"
+                  ? "image/webp"
+                  : "image/png";
+            return stage.toDataURL({
+              mimeType,
+              quality: format === "png" ? 1 : quality,
+              pixelRatio: 1 / displayScale,
+            });
+          } finally {
+            if (uiLayer) {
+              uiLayer.visible(prevVisible);
+              uiLayer.batchDraw();
+            }
+          }
+        },
         exportPngDataUrl: () => {
           const stage = stageRef.current;
           if (!stage) return null;
@@ -579,6 +616,20 @@ export const AnnotationCanvas = forwardRef<
         };
         draftShapeRef.current = draft;
         setDraftShape(draft);
+      } else if (activeTool === "ellipse") {
+        const draft: EllipseAnnotation = {
+          id: createAnnotationId(),
+          type: "ellipse",
+          x: pos.x,
+          y: pos.y,
+          width: 0,
+          height: 0,
+          stroke: color,
+          strokeWidth: scaledStroke,
+          fill: rectHighlight ? hexWithAlpha(color, "26") : "transparent",
+        };
+        draftShapeRef.current = draft;
+        setDraftShape(draft);
       } else if (activeTool === "pen" || activeTool === "highlighter") {
         const isHi = activeTool === "highlighter";
         const draft: FreehandAnnotation = {
@@ -600,6 +651,7 @@ export const AnnotationCanvas = forwardRef<
           width: 1,
           height: 1,
           pixelSize: Math.round((10 + strokeWidth * 2) * dpr),
+          mode: redactMode,
         };
         draftShapeRef.current = draft;
         setDraftShape(draft);
@@ -650,8 +702,12 @@ export const AnnotationCanvas = forwardRef<
         };
         draftShapeRef.current = next;
         setDraftShape(next);
-      } else if (currentDraft.type === "rect" || currentDraft.type === "blur") {
-        const next: RectAnnotation | BlurAnnotation = {
+      } else if (
+        currentDraft.type === "rect" ||
+        currentDraft.type === "ellipse" ||
+        currentDraft.type === "blur"
+      ) {
+        const next: RectAnnotation | EllipseAnnotation | BlurAnnotation = {
           ...currentDraft,
           x: Math.min(origin.x, pos.x),
           y: Math.min(origin.y, pos.y),
@@ -681,7 +737,11 @@ export const AnnotationCanvas = forwardRef<
         if (finished.points.length >= 4) {
           onAddAnnotation(finished);
         }
-      } else if (finished.type === "rect" || finished.type === "blur") {
+      } else if (
+        finished.type === "rect" ||
+        finished.type === "ellipse" ||
+        finished.type === "blur"
+      ) {
         if (finished.width >= minSpan && finished.height >= minSpan) {
           onAddAnnotation({
             ...finished,
@@ -774,6 +834,62 @@ export const AnnotationCanvas = forwardRef<
                 Math.round(v + (i % 2 === 0 ? dx : dy)),
               );
               onUpdateAnnotation({ ...ann, points: shifted });
+            }}
+          />
+        );
+      }
+
+      if (ann.type === "ellipse") {
+        const rx = Math.max(1, ann.width / 2);
+        const ry = Math.max(1, ann.height / 2);
+        return (
+          <Ellipse
+            key={isDraft ? `draft-${ann.id}` : ann.id}
+            ref={(node) => {
+              if (!isDraft) registerNode(ann.id, node);
+            }}
+            x={ann.x + rx}
+            y={ann.y + ry}
+            radiusX={rx}
+            radiusY={ry}
+            stroke={ann.stroke}
+            strokeWidth={ann.strokeWidth}
+            fill={ann.fill}
+            hitStrokeWidth={Math.max(12 * dpr, ann.strokeWidth * 2)}
+            listening={!isDraft && !isCropMode}
+            draggable={draggable}
+            onClick={(e) => {
+              if (!isSelectMode) return;
+              e.cancelBubble = true;
+              onSelectId(ann.id);
+            }}
+            onTap={(e) => {
+              if (!isSelectMode) return;
+              e.cancelBubble = true;
+              onSelectId(ann.id);
+            }}
+            onDragEnd={(e) => {
+              onUpdateAnnotation({
+                ...ann,
+                x: Math.round(e.target.x() - rx),
+                y: Math.round(e.target.y() - ry),
+              });
+            }}
+            onTransformEnd={(e) => {
+              const node = e.target as Konva.Ellipse;
+              const sx = Math.abs(node.scaleX());
+              const sy = Math.abs(node.scaleY());
+              node.scaleX(1);
+              node.scaleY(1);
+              const nextW = Math.max(8, Math.round(node.radiusX() * 2 * sx));
+              const nextH = Math.max(8, Math.round(node.radiusY() * 2 * sy));
+              onUpdateAnnotation({
+                ...ann,
+                x: Math.round(node.x() - nextW / 2),
+                y: Math.round(node.y() - nextH / 2),
+                width: nextW,
+                height: nextH,
+              });
             }}
           />
         );

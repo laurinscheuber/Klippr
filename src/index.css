@@ -39,6 +39,27 @@
   }
 }
 
+/* Native <dialog> modal scroll containment & backdrop styling */
+dialog.klippr-dialog {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow: visible;
+}
+dialog.klippr-dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog.klippr-dialog::backdrop {
+  background: rgba(9, 12, 20, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .klippr-press {
     transition: transform 130ms ease-out, background-color 140ms ease,

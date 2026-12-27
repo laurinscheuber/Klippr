@@ -19,6 +19,7 @@ import {
   IconCaptureFull,
   IconCaptureScroll,
   IconCrop,
+  IconEllipse,
   IconHighlighter,
   IconMosaicBlur,
   IconOcr,
@@ -31,7 +32,7 @@ import {
   KlipprLogoMark,
   type KlipprIconProps,
 } from "../components/KlipprIcons";
-import type { ToolType } from "../types/annotations";
+import type { ExportFormat, ToolType } from "../types/annotations";
 import { formatShortcutForDisplay } from "../types/settings";
 
 interface ToolbarProps {
@@ -51,7 +52,7 @@ interface ToolbarProps {
   isRunningOcr: boolean;
   onPin: () => void;
   onCopy: () => void;
-  onSave: () => void;
+  onSave: (format?: ExportFormat) => void;
   onTriggerAreaCapture: () => void;
   onTriggerScrollCapture: () => void;
   onTriggerFullscreenCapture: () => void;
@@ -74,6 +75,7 @@ const TOOL_BUTTONS: readonly ToolButtonDef[] = [
   { id: "select", label: "Select & Move", shortcut: "V", icon: IconSelect },
   { id: "arrow", label: "Arrow", shortcut: "A", icon: IconArrow },
   { id: "rect", label: "Rectangle / Highlight", shortcut: "R", icon: IconRect },
+  { id: "ellipse", label: "Circle / Ellipse", shortcut: "E", icon: IconEllipse },
   { id: "pen", label: "Freehand Pen", shortcut: "P", icon: IconPen },
   {
     id: "highlighter",
@@ -95,7 +97,7 @@ const TOOL_BUTTONS: readonly ToolButtonDef[] = [
   },
   {
     id: "blur",
-    label: "Mosaic Blur / Redact",
+    label: "Blur / Redact (Mosaic or Solid)",
     shortcut: "B",
     icon: IconMosaicBlur,
   },
@@ -131,7 +133,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   hasImage,
 }) => {
   const [captureMenuOpen, setCaptureMenuOpen] = useState(false);
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const captureMenuRef = useRef<HTMLDivElement | null>(null);
+  const saveMenuRef = useRef<HTMLDivElement | null>(null);
 
   const isMac =
     typeof navigator !== "undefined" &&
@@ -139,18 +143,27 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const modKey = isMac ? "⌘" : "Ctrl+";
 
   useEffect(() => {
-    if (!captureMenuOpen) return;
+    if (!captureMenuOpen && !saveMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       if (
+        captureMenuOpen &&
         captureMenuRef.current &&
         !captureMenuRef.current.contains(e.target as Node)
       ) {
         setCaptureMenuOpen(false);
       }
+      if (
+        saveMenuOpen &&
+        saveMenuRef.current &&
+        !saveMenuRef.current.contains(e.target as Node)
+      ) {
+        setSaveMenuOpen(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setCaptureMenuOpen(false);
+        setSaveMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -159,7 +172,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [captureMenuOpen]);
+  }, [captureMenuOpen, saveMenuOpen]);
 
   return (
     <header
@@ -409,16 +422,76 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span className="hidden xl:inline">Copy</span>
         </button>
 
-        <button
-          type="button"
-          disabled={isExporting || !hasImage}
-          onClick={onSave}
-          title={`Save as PNG (${modKey}S)`}
-          className="klippr-press flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-2 text-xs font-medium text-slate-800 hover:bg-slate-200/80 disabled:pointer-events-none disabled:opacity-40 sm:px-2.5 dark:border-white/12 dark:bg-zinc-800/90 dark:text-zinc-100 dark:hover:bg-zinc-700/90"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span className="hidden xl:inline">Save</span>
-        </button>
+        {/* Split Save Button: PNG default + JPEG / WebP format picker */}
+        <div ref={saveMenuRef} className="relative flex items-center">
+          <button
+            type="button"
+            disabled={isExporting || !hasImage}
+            onClick={() => onSave("png")}
+            title={`Save as PNG (${modKey}S)`}
+            className="klippr-press flex h-8 items-center gap-1.5 rounded-l-lg border border-r-0 border-slate-200 bg-slate-100 pl-2 pr-1.5 text-xs font-medium text-slate-800 hover:bg-slate-200/80 disabled:pointer-events-none disabled:opacity-40 sm:pl-2.5 dark:border-white/12 dark:bg-zinc-800/90 dark:text-zinc-100 dark:hover:bg-zinc-700/90"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">Save</span>
+          </button>
+          <button
+            type="button"
+            disabled={isExporting || !hasImage}
+            aria-haspopup="menu"
+            aria-expanded={saveMenuOpen}
+            aria-label="Export format options"
+            title="Save as PNG, JPEG, or WebP"
+            onClick={() => setSaveMenuOpen((prev) => !prev)}
+            className="klippr-press flex h-8 w-5 items-center justify-center rounded-r-lg border border-slate-200 bg-slate-100 text-slate-500 hover:bg-slate-200/80 hover:text-slate-900 disabled:pointer-events-none disabled:opacity-40 dark:border-white/12 dark:bg-zinc-800/90 dark:text-zinc-400 dark:hover:bg-zinc-700/90 dark:hover:text-zinc-100"
+          >
+            <ChevronDown className="h-3 w-3" />
+          </button>
+
+          {saveMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Export format"
+              className="animate-pill-pop absolute right-0 top-10 z-50 w-44 rounded-xl border border-slate-200 bg-white/98 p-1.5 shadow-2xl backdrop-blur-xl dark:border-white/12 dark:bg-[#141926]/98"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSaveMenuOpen(false);
+                  onSave("png");
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 dark:text-zinc-100 dark:hover:bg-white/8"
+              >
+                <span>Save as PNG</span>
+                <span className="text-[10px] text-slate-400">Lossless</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSaveMenuOpen(false);
+                  onSave("jpeg");
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 dark:text-zinc-100 dark:hover:bg-white/8"
+              >
+                <span>Save as JPEG</span>
+                <span className="text-[10px] text-slate-400">Small</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSaveMenuOpen(false);
+                  onSave("webp");
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 dark:text-zinc-100 dark:hover:bg-white/8"
+              >
+                <span>Save as WebP</span>
+                <span className="text-[10px] text-slate-400">Modern</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         <button
           type="button"

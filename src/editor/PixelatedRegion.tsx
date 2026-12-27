@@ -22,10 +22,10 @@ export const PixelatedRegion: React.FC<PixelatedRegionProps> = ({
   onChange,
   registerNode,
 }) => {
-  const { id, x, y, width, height, pixelSize } = annotation;
+  const { id, x, y, width, height, pixelSize, mode } = annotation;
   const imageNodeRef = useRef<Konva.Image | null>(null);
 
-  // Deterministic box-averaged mosaic pixelation using direct ImageData manipulation.
+  // Deterministic box-averaged mosaic pixelation or crisp solid redaction bar.
   // Immune to Safari/WKWebView `imageSmoothingEnabled` quirks and exports identically to PNG.
   const pixelatedCanvas = useMemo(() => {
     const imgW = baseImage.naturalWidth || baseImage.width;
@@ -41,6 +41,12 @@ export const PixelatedRegion: React.FC<PixelatedRegionProps> = ({
     canvas.height = safeH;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return canvas;
+
+    if (mode === "solid") {
+      ctx.fillStyle = "#090b10";
+      ctx.fillRect(0, 0, safeW, safeH);
+      return canvas;
+    }
 
     // Copy the exact underlying screenshot slice into our local canvas.
     ctx.drawImage(baseImage, srcX, srcY, safeW, safeH, 0, 0, safeW, safeH);
@@ -94,7 +100,7 @@ export const PixelatedRegion: React.FC<PixelatedRegionProps> = ({
 
     ctx.putImageData(imageData, 0, 0);
     return canvas;
-  }, [baseImage, x, y, width, height, pixelSize]);
+  }, [baseImage, x, y, width, height, pixelSize, mode]);
 
   useEffect(() => {
     const node = imageNodeRef.current;
