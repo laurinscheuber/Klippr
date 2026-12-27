@@ -3,6 +3,7 @@ mod commands;
 mod history;
 #[cfg(target_os = "macos")]
 mod macos_capture;
+mod ocr;
 mod settings;
 mod shortcuts;
 mod state;
@@ -34,6 +35,9 @@ pub fn run() {
             commands::apply_editor_theme(app.handle(), &loaded_settings.theme);
             commands::sync_autostart(app.handle(), loaded_settings.launch_at_login);
 
+            let area_shortcut = loaded_settings.area_shortcut.clone();
+            let scroll_shortcut = loaded_settings.scroll_shortcut.clone();
+
             eprintln!(
                 "[klippr] save folder: {} (auto_save={}, close_on_copy={}, skip_editor={}, theme={}, copy_1x={}, autostart={})",
                 loaded_settings.save_folder,
@@ -51,30 +55,44 @@ pub fn run() {
                 };
             }
 
-            tray::setup_tray(app.handle())?;
-            shortcuts::register_shortcuts(app.handle());
+            tray::setup_tray(app.handle(), &area_shortcut, &scroll_shortcut)?;
+            shortcuts::register_shortcuts_startup(app.handle(), &area_shortcut, &scroll_shortcut);
 
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            let label = window.label();
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    // Keep persistent warm windows alive; allow dynamic `pin-*` windows to close cleanly.
+                    if matches!(label, "overlay" | "editor" | "scroll_hud") {
+                        api.prevent_close();
+                        let _ = window.hide();
 
-                let label = window.label();
-                let state = window.app_handle().state::<AppState>();
-                if let Ok(mut guard) = state.inner.lock() {
-                    if label == "overlay" {
-                        guard.screen_capture = None;
-                        guard.is_capturing = false;
-                    } else if label == "editor" {
-                        guard.editor_capture = None;
-                    } else if label == "scroll_hud" {
-                        if let Some(session) = guard.scroll_session.take() {
-                            session.stop_flag.store(true, Ordering::SeqCst);
-                        }
+                        let state = window.app_handle().state::<AppState>();
+                        if let Ok(mut guard) = state.inner.lock() {
+                            if label == "overlay" {
+                                guard.screen_capture = None;
+                                guard.is_capturing = false;
+                            } else if label == "editor" {
+                                guard.editor_capture = None;
+                            } else if label == "scroll_hud" {
+                                if let Some(session) = guard.scroll_session.take() {
+                                    session.stop_flag.store(true, Ordering::SeqCst);
+                                }
+                            }
+                        };
                     }
-                };
+                }
+                tauri::WindowEvent::Destroyed => {
+                    if label.starts_with("pin-") {
+                        let state = window.app_handle().state::<AppState>();
+                        if let Ok(mut guard) = state.inner.lock() {
+                            guard.pinned_images.remove(label);
+                        };
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -91,6 +109,15 @@ pub fn run() {
             commands::get_editor_state,
             commands::get_editor_image,
             commands::copy_to_clipboard,
+            commands::copy_text_to_clipboard,
+            commands::extract_text_from_image,
+            commands::trigger_area_capture,
+            commands::trigger_scroll_capture,
+            commands::trigger_fullscreen_capture,
+            commands::create_pin_window,
+            commands::get_pin_image,
+            commands::copy_pin_image,
+            commands::close_pin_window,
             commands::overwrite_history_item,
             commands::close_editor,
             commands::get_settings,
@@ -101,6 +128,7 @@ pub fn run() {
             commands::delete_history_item,
             commands::copy_history_item,
             commands::open_save_folder,
+            commands::reveal_history_item,
             commands::get_app_version,
             commands::open_external_url,
             commands::prompt_update_dialog,

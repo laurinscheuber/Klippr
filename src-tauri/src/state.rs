@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
@@ -7,6 +8,17 @@ use tauri::{PhysicalPosition, PhysicalSize};
 
 use crate::settings::AppSettings;
 use crate::stitch::ScrollStitcher;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub title: String,
+    pub app_name: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +32,8 @@ pub struct CaptureMetadata {
     pub physical_width: u32,
     pub physical_height: u32,
     pub scale_factor: f64,
+    #[serde(default)]
+    pub windows: Vec<WindowRect>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +90,11 @@ pub struct EditorCapture {
     pub png_bytes: Vec<u8>,
 }
 
+pub struct PinCapture {
+    pub png_bytes: Vec<u8>,
+    pub scale_factor: f64,
+}
+
 pub struct ScrollSession {
     pub session_id: u64,
     pub stop_flag: Arc<AtomicBool>,
@@ -91,6 +110,7 @@ pub struct AppStateInner {
     pub screen_capture: Option<ScreenCapture>,
     pub editor_capture: Option<EditorCapture>,
     pub scroll_session: Option<ScrollSession>,
+    pub pinned_images: HashMap<String, PinCapture>,
     pub is_capturing: bool,
     pub settings: AppSettings,
 }

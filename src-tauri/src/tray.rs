@@ -21,16 +21,14 @@ const MENU_SETTINGS: &str = "settings";
 const MENU_CHECK_UPDATES: &str = "check_updates";
 const MENU_QUIT: &str = "quit";
 
-pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
-    let (area_label, scroll_label) = (
-        "Capture Area (Cmd+Shift+2)",
-        "Capture Scrolling (Cmd+Option+2)",
+pub fn setup_tray(app: &AppHandle, area_shortcut: &str, scroll_shortcut: &str) -> tauri::Result<()> {
+    let area_label = format!(
+        "Capture Area ({})",
+        crate::shortcuts::format_shortcut_label(area_shortcut)
     );
-    #[cfg(not(target_os = "macos"))]
-    let (area_label, scroll_label) = (
-        "Capture Area (Ctrl+Shift+2)",
-        "Capture Scrolling (Ctrl+Alt+2)",
+    let scroll_label = format!(
+        "Capture Scrolling ({})",
+        crate::shortcuts::format_shortcut_label(scroll_shortcut)
     );
 
     let capture_area_item =

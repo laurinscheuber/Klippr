@@ -181,6 +181,38 @@ pub fn open_folder_in_os(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Reveals a specific captured screenshot inside Finder / Windows Explorer.
+pub fn reveal_file_in_os(folder: &Path, filename: &str) -> Result<(), String> {
+    let full_path = resolve_safe_history_path(folder, filename)?;
+    if !full_path.exists() {
+        return open_folder_in_os(folder);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&full_path)
+            .spawn()
+            .map_err(|e| format!("Failed to reveal in Finder: {e}"))?;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", full_path.display()))
+            .spawn()
+            .map_err(|e| format!("Failed to reveal in Explorer: {e}"))?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        open_folder_in_os(folder)?;
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Klippr overlay, editor, and scroll HUD windows",
-  "windows": ["overlay", "editor", "scroll_hud"],
+  "description": "Default capabilities for Klippr overlay, editor, scroll HUD, and floating pin windows",
+  "windows": ["overlay", "editor", "scroll_hud", "pin-*"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

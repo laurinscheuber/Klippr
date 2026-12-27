@@ -7,9 +7,9 @@ use base64::Engine;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{imageops, ColorType, ImageEncoder, RgbaImage};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
-use xcap::Monitor as XcapMonitor;
+use xcap::{Monitor as XcapMonitor, Window as XcapWindow};
 
-use crate::state::{CaptureMetadata, CropSelection, EditorImageMetadata};
+use crate::state::{CaptureMetadata, CropSelection, EditorImageMetadata, WindowRect};
 
 pub struct CapturedMonitor {
     pub display_id: Option<u32>,
@@ -20,6 +20,7 @@ pub struct CapturedMonitor {
     pub logical_pos: LogicalPosition<f64>,
     pub logical_size: LogicalSize<f64>,
     pub scale_factor: f64,
+    pub windows: Vec<WindowRect>,
 }
 
 /// Fast lossless PNG encoding tuned for low-latency screenshot transfer.
@@ -147,6 +148,13 @@ pub fn capture_active_monitor(app: &AppHandle) -> Result<CapturedMonitor, String
 
     let display_id = selected_xcap.id().ok();
     let png_bytes = encode_fast_png(&rgba)?;
+    let windows = collect_monitor_windows(
+        logical_pos.x,
+        logical_pos.y,
+        logical_size.width,
+        logical_size.height,
+        scale_factor,
+    );
 
     Ok(CapturedMonitor {
         display_id,
@@ -157,7 +165,111 @@ pub fn capture_active_monitor(app: &AppHandle) -> Result<CapturedMonitor, String
         logical_pos,
         logical_size,
         scale_factor,
+        windows,
     })
+}
+
+/// Enumerates visible application windows intersecting the captured monitor in monitor-local
+/// logical coordinates so the overlay can snap cleanly to windows.
+fn collect_monitor_windows(
+    mon_x: f64,
+    mon_y: f64,
+    mon_w: f64,
+    mon_h: f64,
+    scale_factor: f64,
+) -> Vec<WindowRect> {
+    let Ok(all_windows) = XcapWindow::all() else {
+        return Vec::new();
+    };
+
+    let own_pid = std::process::id();
+    let scale = scale_factor.max(1.0);
+    let mut rects = Vec::new();
+
+    for win in all_windows {
+        if win.is_minimized().unwrap_or(false) {
+            continue;
+        }
+        if win.pid().ok() == Some(own_pid) {
+            continue;
+        }
+
+        let app_name = win.app_name().unwrap_or_default();
+        if matches!(
+            app_name.as_str(),
+            "Klippr"
+                | "Window Server"
+                | "Dock"
+                | "SystemUIServer"
+                | "Control Center"
+                | "Notification Center"
+                | "Spotlight"
+        ) {
+            continue;
+        }
+
+        let (Ok(raw_x), Ok(raw_y), Ok(raw_w), Ok(raw_h)) =
+            (win.x(), win.y(), win.width(), win.height())
+        else {
+            continue;
+        };
+
+        if raw_w == 0 || raw_h == 0 {
+            continue;
+        }
+
+        #[cfg(target_os = "macos")]
+        let (wx, wy, ww, wh) = (raw_x as f64, raw_y as f64, raw_w as f64, raw_h as f64);
+
+        #[cfg(not(target_os = "macos"))]
+        let (wx, wy, ww, wh) = (
+            raw_x as f64 / scale,
+            raw_y as f64 / scale,
+            raw_w as f64 / scale,
+            raw_h as f64 / scale,
+        );
+
+        #[cfg(target_os = "macos")]
+        let _ = scale;
+
+        // Clip window bounds against the captured monitor in monitor-local logical coordinates.
+        let left = (wx - mon_x).max(0.0);
+        let top = (wy - mon_y).max(0.0);
+        let right = (wx + ww - mon_x).min(mon_w);
+        let bottom = (wy + wh - mon_y).min(mon_h);
+
+        let clipped_w = right - left;
+        let clipped_h = bottom - top;
+
+        if clipped_w < 48.0 || clipped_h < 48.0 {
+            continue;
+        }
+
+        let title = win.title().unwrap_or_default();
+        // Skip desktop wallpaper/root shells that cover the entire monitor without a window title.
+        if title.trim().is_empty() && clipped_w >= mon_w * 0.98 && clipped_h >= mon_h * 0.98 {
+            continue;
+        }
+
+        rects.push(WindowRect {
+            x: left.round(),
+            y: top.round(),
+            width: clipped_w.round(),
+            height: clipped_h.round(),
+            title: if title.trim().is_empty() {
+                app_name.clone()
+            } else {
+                title
+            },
+            app_name,
+        });
+
+        if rects.len() >= 40 {
+            break;
+        }
+    }
+
+    rects
 }
 
 fn select_matching_xcap_monitor<'a>(
@@ -423,6 +535,16 @@ pub fn copy_rgba_to_clipboard(rgba: &RgbaImage) -> Result<(), String> {
     Ok(())
 }
 
+/// Copies plain UTF-8 text directly into the native OS clipboard via `arboard`.
+pub fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
+    let mut clipboard =
+        Clipboard::new().map_err(|e| format!("Failed to access system clipboard: {e}"))?;
+    clipboard
+        .set_text(text.to_string())
+        .map_err(|e| format!("Failed to copy text to clipboard: {e}"))?;
+    Ok(())
+}
+
 /// Decodes a base64 PNG payload (`raw` or `data:image/png;base64,...`) into PNG bytes.
 pub fn decode_png_base64(png_base64: &str) -> Result<Vec<u8>, String> {
     let encoded = png_base64
@@ -457,6 +579,7 @@ mod tests {
             physical_width: 2880,
             physical_height: 1800,
             scale_factor: 2.0,
+            windows: Vec::new(),
         };
 
         let sel = CropSelection {
@@ -493,6 +616,7 @@ mod tests {
             physical_width: 3840,
             physical_height: 2160,
             scale_factor: 1.5,
+            windows: Vec::new(),
         };
 
         let sel = CropSelection {

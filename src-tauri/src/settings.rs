@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+pub const DEFAULT_AREA_SHORTCUT: &str = "CommandOrControl+Shift+2";
+pub const DEFAULT_SCROLL_SHORTCUT: &str = "CommandOrControl+Alt+2";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -22,6 +25,8 @@ pub struct AppSettings {
     pub copy_at_1x: bool,
     pub launch_at_login: bool,
     pub check_updates_on_launch: bool,
+    pub area_shortcut: String,
+    pub scroll_shortcut: String,
 }
 
 impl Default for AppSettings {
@@ -42,6 +47,8 @@ impl Default for AppSettings {
             copy_at_1x: false,
             launch_at_login: false,
             check_updates_on_launch: true,
+            area_shortcut: DEFAULT_AREA_SHORTCUT.to_string(),
+            scroll_shortcut: DEFAULT_SCROLL_SHORTCUT.to_string(),
         }
     }
 }
@@ -78,14 +85,18 @@ pub fn load_settings(app: &AppHandle) -> AppSettings {
     if settings.save_folder.trim().is_empty() {
         settings.save_folder = fallback_folder.to_string_lossy().into_owned();
     }
+    if settings.area_shortcut.trim().is_empty() {
+        settings.area_shortcut = DEFAULT_AREA_SHORTCUT.to_string();
+    }
+    if settings.scroll_shortcut.trim().is_empty() {
+        settings.scroll_shortcut = DEFAULT_SCROLL_SHORTCUT.to_string();
+    }
 
-    // Automatically ensure the screenshots folder exists on startup.
     let folder = PathBuf::from(&settings.save_folder);
     if let Err(err) = ensure_folder_exists(&folder) {
         eprintln!("[klippr] warning: {err}");
     }
 
-    // Persist initial defaults so settings.json exists cleanly.
     let _ = persist_settings(app, &settings);
     settings
 }

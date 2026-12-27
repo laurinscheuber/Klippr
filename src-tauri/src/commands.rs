@@ -6,23 +6,30 @@ use std::time::Duration;
 
 use image::imageops;
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, State, Theme};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, State, Theme,
+    WebviewUrl, WebviewWindowBuilder,
+};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::capture::{
-    capture_active_monitor, capture_region_on_display, copy_rgba_to_clipboard, crop_rgba_high_dpi,
-    decode_png_base64, downscale_rgba_for_1x, encode_fast_png, selection_to_physical_bounds,
-    CapturedMonitor,
+    capture_active_monitor, capture_region_on_display, copy_rgba_to_clipboard,
+    copy_text_to_clipboard as copy_os_text_to_clipboard, crop_rgba_high_dpi, decode_png_base64,
+    downscale_rgba_for_1x, encode_fast_png, selection_to_physical_bounds, CapturedMonitor,
 };
 use crate::history::{
     build_thumbnail_jpeg, delete_history_file, list_recent_captures, open_folder_in_os,
-    resolve_safe_history_path, save_capture_to_folder, HistoryItem,
+    resolve_safe_history_path, reveal_file_in_os, save_capture_to_folder, HistoryItem,
 };
-use crate::settings::{ensure_folder_exists, persist_settings, AppSettings};
+use crate::ocr::recognize_text_png;
+use crate::settings::{
+    ensure_folder_exists, persist_settings, AppSettings, DEFAULT_AREA_SHORTCUT,
+    DEFAULT_SCROLL_SHORTCUT,
+};
 use crate::state::{
-    AppState, CaptureMetadata, CropSelection, EditorCapture, EditorImageMetadata, ScreenCapture,
-    ScrollProgress, ScrollSession,
+    AppState, CaptureMetadata, CropSelection, EditorCapture, EditorImageMetadata, PinCapture,
+    ScreenCapture, ScrollProgress, ScrollSession,
 };
 use crate::stitch::{ScrollStitcher, StitchOutcome};
 
@@ -174,6 +181,7 @@ pub async fn start_capture_with_mode(
         physical_width: captured.rgba.width(),
         physical_height: captured.rgba.height(),
         scale_factor: captured.scale_factor,
+        windows: captured.windows,
     };
 
     eprintln!(
@@ -1042,6 +1050,32 @@ pub fn update_settings(
             .to_string_lossy()
             .into_owned();
     }
+    if settings.area_shortcut.trim().is_empty() {
+        settings.area_shortcut = DEFAULT_AREA_SHORTCUT.to_string();
+    }
+    if settings.scroll_shortcut.trim().is_empty() {
+        settings.scroll_shortcut = DEFAULT_SCROLL_SHORTCUT.to_string();
+    }
+
+    let prev_settings = state.settings()?;
+    let shortcuts_changed = prev_settings.area_shortcut != settings.area_shortcut
+        || prev_settings.scroll_shortcut != settings.scroll_shortcut;
+
+    if shortcuts_changed {
+        if let Err(err) = crate::shortcuts::apply_shortcuts(
+            &app,
+            &settings.area_shortcut,
+            &settings.scroll_shortcut,
+        ) {
+            // Roll back to previously working shortcuts so hotkeys stay alive.
+            let _ = crate::shortcuts::apply_shortcuts(
+                &app,
+                &prev_settings.area_shortcut,
+                &prev_settings.scroll_shortcut,
+            );
+            return Err(err);
+        }
+    }
 
     let folder = PathBuf::from(&settings.save_folder);
     ensure_folder_exists(&folder)?;
@@ -1158,6 +1192,180 @@ pub async fn copy_history_item(
 pub fn open_save_folder(state: State<'_, AppState>) -> Result<(), String> {
     let settings = state.settings()?;
     open_folder_in_os(&PathBuf::from(&settings.save_folder))
+}
+
+#[tauri::command]
+pub fn reveal_history_item(state: State<'_, AppState>, filename: String) -> Result<(), String> {
+    let settings = state.settings()?;
+    reveal_file_in_os(&PathBuf::from(&settings.save_folder), &filename)
+}
+
+#[tauri::command]
+pub fn copy_text_to_clipboard(text: String) -> Result<(), String> {
+    copy_os_text_to_clipboard(&text)
+}
+
+#[tauri::command]
+pub async fn extract_text_from_image(png_base64: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let png_bytes = decode_png_base64(&png_base64)?;
+        recognize_text_png(&png_bytes)
+    })
+    .await
+    .map_err(|e| format!("OCR task failed: {e}"))?
+}
+
+async fn hide_editor_before_capture(app: &AppHandle) {
+    if let Some(editor) = app.get_webview_window("editor") {
+        if editor.is_visible().unwrap_or(false) {
+            let _ = editor.hide();
+            let _ = tauri::async_runtime::spawn_blocking(|| {
+                std::thread::sleep(Duration::from_millis(160));
+            })
+            .await;
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn trigger_area_capture(app: AppHandle) -> Result<CaptureMetadata, String> {
+    hide_editor_before_capture(&app).await;
+    start_area_capture(app).await
+}
+
+#[tauri::command]
+pub async fn trigger_scroll_capture(app: AppHandle) -> Result<CaptureMetadata, String> {
+    hide_editor_before_capture(&app).await;
+    start_scroll_capture(app).await
+}
+
+#[tauri::command]
+pub async fn trigger_fullscreen_capture(app: AppHandle) -> Result<EditorImageMetadata, String> {
+    hide_editor_before_capture(&app).await;
+    start_fullscreen_capture(app).await
+}
+
+#[tauri::command]
+pub async fn create_pin_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    png_base64: String,
+    logical_width: f64,
+    logical_height: f64,
+    scale_factor: Option<f64>,
+) -> Result<String, String> {
+    let png_bytes = tauri::async_runtime::spawn_blocking(move || decode_png_base64(&png_base64))
+        .await
+        .map_err(|e| format!("Pin image decode failed: {e}"))??;
+
+    let pin_id = state.next_id()?;
+    let label = format!("pin-{pin_id}");
+    let dpr = scale_factor.unwrap_or(2.0).max(1.0);
+
+    {
+        let mut guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Application state lock poisoned".to_string())?;
+        guard.pinned_images.insert(
+            label.clone(),
+            PinCapture {
+                png_bytes,
+                scale_factor: dpr,
+            },
+        );
+    }
+
+    // Fit nicely on screen while preserving aspect ratio.
+    let src_w = logical_width.max(120.0);
+    let src_h = logical_height.max(80.0);
+    let max_w = 680.0;
+    let max_h = 520.0;
+    let fit_scale = (max_w / src_w).min(max_h / src_h).min(1.0);
+    let win_w = (src_w * fit_scale).clamp(180.0, max_w).round();
+    let win_h = (src_h * fit_scale).clamp(110.0, max_h).round();
+
+    let url = WebviewUrl::App(format!("pin.html?id={label}").into());
+    let pin_win = WebviewWindowBuilder::new(&app, &label, url)
+        .title("Klippr Pin")
+        .inner_size(win_w, win_h)
+        .min_inner_size(140.0, 90.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .resizable(true)
+        .shadow(true)
+        .skip_taskbar(true)
+        .center()
+        .build()
+        .map_err(|e| format!("Failed to create pinned window: {e}"))?;
+
+    let _ = pin_win.set_visible_on_all_workspaces(true);
+    let _ = pin_win.show();
+    let _ = pin_win.set_focus();
+
+    Ok(label)
+}
+
+#[tauri::command]
+pub fn get_pin_image(state: State<'_, AppState>, pin_id: String) -> Result<Response, String> {
+    let guard = state
+        .inner
+        .lock()
+        .map_err(|_| "Application state lock poisoned".to_string())?;
+    let pin = guard
+        .pinned_images
+        .get(&pin_id)
+        .ok_or_else(|| format!("Pinned image '{pin_id}' not found."))?;
+    Ok(Response::new(pin.png_bytes.clone()))
+}
+
+#[tauri::command]
+pub async fn copy_pin_image(state: State<'_, AppState>, pin_id: String) -> Result<(), String> {
+    let (bytes, dpr, copy_1x) = {
+        let guard = state
+            .inner
+            .lock()
+            .map_err(|_| "Application state lock poisoned".to_string())?;
+        let pin = guard
+            .pinned_images
+            .get(&pin_id)
+            .ok_or_else(|| format!("Pinned image '{pin_id}' not found."))?;
+        (
+            pin.png_bytes.clone(),
+            pin.scale_factor,
+            guard.settings.copy_at_1x,
+        )
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let rgba = image::load_from_memory(&bytes)
+            .map_err(|e| format!("Failed to decode pinned PNG: {e}"))?
+            .to_rgba8();
+        if copy_1x && dpr > 1.05 {
+            let scaled = downscale_rgba_for_1x(&rgba, dpr);
+            copy_rgba_to_clipboard(&scaled)
+        } else {
+            copy_rgba_to_clipboard(&rgba)
+        }
+    })
+    .await
+    .map_err(|e| format!("Copy pin task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn close_pin_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pin_id: String,
+) -> Result<(), String> {
+    if let Ok(mut guard) = state.inner.lock() {
+        guard.pinned_images.remove(&pin_id);
+    };
+    if let Some(win) = app.get_webview_window(&pin_id) {
+        let _ = win.close();
+    }
+    Ok(())
 }
 
 #[tauri::command]

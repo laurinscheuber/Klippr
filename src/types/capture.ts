@@ -9,6 +9,15 @@ export const EVENT_SCROLL_PROGRESS = "scroll:progress";
 
 export type CaptureMode = "area" | "scroll";
 
+export interface WindowRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title: string;
+  appName: string;
+}
+
 export interface CaptureMetadata {
   captureId: number;
   mode: CaptureMode;
@@ -19,6 +28,7 @@ export interface CaptureMetadata {
   physicalWidth: number;
   physicalHeight: number;
   scaleFactor: number;
+  windows?: WindowRect[];
 }
 
 export interface EditorImageMetadata {

@@ -1,6 +1,6 @@
 [package]
 name = "klippr"
-version = "0.2.0"
+version = "0.3.0"
 description = "Fast, lightweight, open-source cross-platform screenshot and annotation tool"
 authors = ["LS"]
 license = "MIT"
@@ -32,7 +32,7 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-core-foundation = "0.3"
 objc2-core-graphics = { version = "0.3", features = ["CGBitmapContext", "CGColorSpace", "CGContext", "CGDirectDisplay", "CGImage", "CGWindow"] }
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSString"] }
 objc2-screen-capture-kit = { version = "0.3", features = ["SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "objc2-core-foundation", "objc2-core-graphics"] }
 
 [profile.release]

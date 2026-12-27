@@ -22,6 +22,18 @@ export async function captureScreen(): Promise<CaptureMetadata> {
   return invoke<CaptureMetadata>("capture_screen");
 }
 
+export async function triggerAreaCapture(): Promise<CaptureMetadata> {
+  return invoke<CaptureMetadata>("trigger_area_capture");
+}
+
+export async function triggerScrollCapture(): Promise<CaptureMetadata> {
+  return invoke<CaptureMetadata>("trigger_scroll_capture");
+}
+
+export async function triggerFullscreenCapture(): Promise<EditorImageMetadata> {
+  return invoke<EditorImageMetadata>("trigger_fullscreen_capture");
+}
+
 export async function getCaptureState(): Promise<CaptureMetadata | null> {
   return invoke<CaptureMetadata | null>("get_capture_state");
 }
@@ -79,6 +91,38 @@ export async function copyToClipboard(
   return invoke<void>("copy_to_clipboard", { pngBase64, scaleFactor });
 }
 
+export async function copyTextToClipboard(text: string): Promise<void> {
+  return invoke<void>("copy_text_to_clipboard", { text });
+}
+
+export async function extractTextFromImage(pngBase64: string): Promise<string> {
+  return invoke<string>("extract_text_from_image", { pngBase64 });
+}
+
+export async function createPinWindow(params: {
+  pngBase64: string;
+  logicalWidth: number;
+  logicalHeight: number;
+  scaleFactor?: number;
+}): Promise<string> {
+  return invoke<string>("create_pin_window", params);
+}
+
+export async function getPinImageBlobUrl(pinId: string): Promise<string> {
+  const bytes = await invoke<ArrayBuffer | number[]>("get_pin_image", {
+    pinId,
+  });
+  return toBlobUrl(bytes, "image/png");
+}
+
+export async function copyPinImage(pinId: string): Promise<void> {
+  return invoke<void>("copy_pin_image", { pinId });
+}
+
+export async function closePinWindow(pinId: string): Promise<void> {
+  return invoke<void>("close_pin_window", { pinId });
+}
+
 export async function overwriteHistoryItem(
   filename: string,
   pngBase64: string,
@@ -100,7 +144,7 @@ export async function updateSettings(
   return invoke<AppSettings>("update_settings", { settings });
 }
 
-export async function listHistory(limit = 40): Promise<HistoryItem[]> {
+export async function listHistory(limit = 60): Promise<HistoryItem[]> {
   return invoke<HistoryItem[]>("list_history", { limit });
 }
 
@@ -129,6 +173,10 @@ export async function copyHistoryItem(filename: string): Promise<void> {
 
 export async function openSaveFolder(): Promise<void> {
   return invoke<void>("open_save_folder");
+}
+
+export async function revealHistoryItem(filename: string): Promise<void> {
+  return invoke<void>("reveal_history_item", { filename });
 }
 
 export async function getAppVersion(): Promise<string> {

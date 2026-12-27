@@ -34,8 +34,10 @@ pub fn ensure_screen_recording_permission() -> Result<(), String> {
     let _ = CGRequestScreenCaptureAccess();
     Err(format!(
         "{SCREEN_RECORDING_DENIED_PREFIX}Screen Recording permission is required on macOS.\n\n\
-         Enable Klippr (or your terminal / IDE in dev mode) under Privacy & Security → \
-         Screen & System Audio Recording, then quit and reopen the app."
+         Enable Klippr under Privacy & Security → Screen & System Audio Recording, then quit \
+         and reopen the app.\n\n\
+         Just updated Klippr? Select Klippr in the list, click − (minus) to remove the stale \
+         entry, click + to re-add Klippr.app, then restart."
     ))
 }
 
