@@ -11,25 +11,34 @@ import type Konva from "konva";
 import {
   Arrow,
   Circle,
+  Group,
   Image as KonvaImage,
   Layer,
+  Line,
   Rect,
   Stage,
   Text as KonvaText,
   Transformer,
 } from "react-konva";
-import type {
-  Annotation,
-  ArrowAnnotation,
-  BlurAnnotation,
-  RectAnnotation,
-  TextAnnotation,
-  ToolType,
+import {
+  BEAUTIFY_BACKDROPS,
+  type Annotation,
+  type ArrowAnnotation,
+  type BeautifyConfig,
+  type BlurAnnotation,
+  type CropRect,
+  type FreehandAnnotation,
+  type RectAnnotation,
+  type StepAnnotation,
+  type TextAnnotation,
+  type ToolType,
 } from "../types/annotations";
 import { PixelatedRegion } from "./PixelatedRegion";
+import type { CropAspectRatio } from "./StyleBar";
 
 export interface AnnotationCanvasHandle {
   exportPngDataUrl: () => string | null;
+  exportBaseForOcrDataUrl: () => string | null;
   commitPendingText: () => void;
   startEditingSelectedText: () => void;
 }
@@ -41,7 +50,17 @@ interface AnnotationCanvasProps {
   color: string;
   strokeWidth: number;
   textSize: number;
+  textBadge: boolean;
   rectHighlight: boolean;
+  nextStepNumber: number;
+  onStepPlaced: () => void;
+  beautify: BeautifyConfig;
+  zoom: number | null; // null = Fit; 1.0 = 100% logical size
+  onEffectiveZoomChange: (percent: number) => void;
+  onWheelZoom: (deltaY: number) => void;
+  cropRect: CropRect | null;
+  cropAspect: CropAspectRatio;
+  onCropRectChange: (rect: CropRect) => void;
   annotations: Annotation[];
   selectedId: string | null;
   onSelectId: (id: string | null) => void;
@@ -58,6 +77,7 @@ interface DraftTextState {
   value: string;
   color: string;
   fontSize: number;
+  badge: boolean;
 }
 
 const FONT_FAMILY =
@@ -95,6 +115,35 @@ function hexWithAlpha(hex: string, alphaHex: string): string {
   return "transparent";
 }
 
+function isLightColor(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 185;
+}
+
+function roundedRectClip(
+  ctx: Konva.Context,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(radius, 0);
+  ctx.lineTo(w - radius, 0);
+  ctx.quadraticCurveTo(w, 0, w, radius);
+  ctx.lineTo(w, h - radius);
+  ctx.quadraticCurveTo(w, h, w - radius, h);
+  ctx.lineTo(radius, h);
+  ctx.quadraticCurveTo(0, h, 0, h - radius);
+  ctx.lineTo(0, radius);
+  ctx.quadraticCurveTo(0, 0, radius, 0);
+  ctx.closePath();
+}
+
 export const AnnotationCanvas = forwardRef<
   AnnotationCanvasHandle,
   AnnotationCanvasProps
@@ -107,7 +156,17 @@ export const AnnotationCanvas = forwardRef<
       color,
       strokeWidth,
       textSize,
+      textBadge,
       rectHighlight,
+      nextStepNumber,
+      onStepPlaced,
+      beautify,
+      zoom,
+      onEffectiveZoomChange,
+      onWheelZoom,
+      cropRect,
+      cropAspect,
+      onCropRectChange,
       annotations,
       selectedId,
       onSelectId,
@@ -122,6 +181,8 @@ export const AnnotationCanvas = forwardRef<
     const stageRef = useRef<Konva.Stage | null>(null);
     const uiLayerRef = useRef<Konva.Layer | null>(null);
     const transformerRef = useRef<Konva.Transformer | null>(null);
+    const cropTransformerRef = useRef<Konva.Transformer | null>(null);
+    const cropRectNodeRef = useRef<Konva.Rect | null>(null);
     const nodeRefs = useRef<Map<string, Konva.Node>>(new Map());
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const mirrorRef = useRef<HTMLSpanElement | null>(null);
@@ -136,20 +197,30 @@ export const AnnotationCanvas = forwardRef<
     const textFocusGuardUntilRef = useRef<number>(0);
     const prevColorRef = useRef<string>(color);
     const prevTextSizeRef = useRef<number>(textSize);
+    const prevTextBadgeRef = useRef<boolean>(textBadge);
 
     const imgW = baseImage.naturalWidth || baseImage.width || 1;
     const imgH = baseImage.naturalHeight || baseImage.height || 1;
     const dpr = Math.max(1, scaleFactor);
+
+    const padPx = beautify.enabled ? Math.round(beautify.padding * dpr) : 0;
+    const radiusPx = beautify.enabled ? Math.round(beautify.radius * dpr) : 0;
+    const totalW = imgW + padPx * 2;
+    const totalH = imgH + padPx * 2;
+
+    const activeBackdrop =
+      BEAUTIFY_BACKDROPS.find((b) => b.id === beautify.backdropId) ??
+      BEAUTIFY_BACKDROPS[0];
 
     // Measure available editor stage area smoothly on resize.
     useLayoutEffect(() => {
       const el = containerRef.current;
       if (!el) return;
       const update = () => {
-        const pad = el.clientWidth < 640 ? 24 : 48;
+        const pad = el.clientWidth < 640 ? 28 : 56;
         setViewport({
-          width: Math.max(120, el.clientWidth - pad),
-          height: Math.max(120, el.clientHeight - pad),
+          width: Math.max(140, el.clientWidth - pad),
+          height: Math.max(140, el.clientHeight - pad - 44), // reserve subtle space for bottom StyleBar
         });
       };
       update();
@@ -159,24 +230,31 @@ export const AnnotationCanvas = forwardRef<
     }, []);
 
     // Compute display scale:
-    // - Normal screenshots fit completely within the viewport (up to 1:1 logical size).
-    // - Tall scrolling captures fit to width and scroll smoothly vertically for easy annotation.
-    const logicalW = imgW / dpr;
-    const logicalH = imgH / dpr;
+    // - zoom === null -> Auto-Fit (scrollable vertically for tall scrolling captures)
+    // - zoom !== null -> Explicit logical zoom (1.0 = 100% logical pixels = 1 / dpr physical)
+    const logicalTotalW = totalW / dpr;
+    const logicalTotalH = totalH / dpr;
     const isTallScrollable =
-      logicalH > viewport.height * 1.1 &&
-      logicalH / Math.max(1, logicalW) > 1.25;
-    const maxDisplayScale =
-      logicalW < 160 && logicalH < 160 ? 2 / dpr : 1 / dpr;
-    const fitScale = Math.max(
+      zoom === null &&
+      logicalTotalH > viewport.height * 1.1 &&
+      logicalTotalH / Math.max(1, logicalTotalW) > 1.25;
+
+    const maxAutoScale =
+      logicalTotalW < 160 && logicalTotalH < 160 ? 2 / dpr : 1 / dpr;
+    const autoFitScale = Math.max(
       0.05,
       isTallScrollable
-        ? Math.min(viewport.width / imgW, maxDisplayScale)
-        : Math.min(viewport.width / imgW, viewport.height / imgH, maxDisplayScale),
+        ? Math.min(viewport.width / totalW, maxAutoScale)
+        : Math.min(viewport.width / totalW, viewport.height / totalH, maxAutoScale),
     );
 
-    const stageWidth = Math.max(1, Math.round(imgW * fitScale));
-    const stageHeight = Math.max(1, Math.round(imgH * fitScale));
+    const displayScale = zoom === null ? autoFitScale : zoom / dpr;
+    const stageWidth = Math.max(1, Math.round(totalW * displayScale));
+    const stageHeight = Math.max(1, Math.round(totalH * displayScale));
+
+    useEffect(() => {
+      onEffectiveZoomChange(Math.round(displayScale * dpr * 100));
+    }, [displayScale, dpr, onEffectiveZoomChange]);
 
     const registerNode = useCallback((id: string, node: Konva.Node | null) => {
       if (node) {
@@ -186,17 +264,21 @@ export const AnnotationCanvas = forwardRef<
       }
     }, []);
 
-    // Keep Konva Transformer attached to the currently selected Rect / Text / Blur node.
     const selectedAnnotation =
       annotations.find((item) => item.id === selectedId) ?? null;
 
+    // Keep Konva Transformer attached to selected Rect / Text / Blur nodes.
     useEffect(() => {
       const tr = transformerRef.current;
       if (!tr) return;
 
       if (
+        activeTool === "crop" ||
         !selectedAnnotation ||
         selectedAnnotation.type === "arrow" ||
+        selectedAnnotation.type === "pen" ||
+        selectedAnnotation.type === "highlighter" ||
+        selectedAnnotation.type === "step" ||
         draftText?.existingId === selectedAnnotation.id
       ) {
         tr.nodes([]);
@@ -211,20 +293,32 @@ export const AnnotationCanvas = forwardRef<
       } else {
         tr.nodes([]);
       }
-    }, [selectedAnnotation, annotations, draftText]);
+    }, [activeTool, selectedAnnotation, annotations, draftText]);
+
+    // Attach dedicated Crop Transformer whenever Crop mode is active.
+    useEffect(() => {
+      const cropTr = cropTransformerRef.current;
+      const cropNode = cropRectNodeRef.current;
+      if (!cropTr) return;
+      if (activeTool === "crop" && cropRect && cropNode) {
+        cropTr.nodes([cropNode]);
+        cropTr.getLayer()?.batchDraw();
+      } else {
+        cropTr.nodes([]);
+        cropTr.getLayer()?.batchDraw();
+      }
+    }, [activeTool, cropRect, cropAspect]);
 
     useEffect(() => {
       onEditingTextChange(draftText !== null);
     }, [draftText, onEditingTextChange]);
 
-    // Live-sync toolbar color changes into the active transparent text draft without altering size.
     useEffect(() => {
       if (prevColorRef.current === color) return;
       prevColorRef.current = color;
       setDraftText((prev) => (prev ? { ...prev, color } : null));
     }, [color]);
 
-    // Live-sync toolbar S/M/L/XL size changes into the active transparent text draft without altering color.
     useEffect(() => {
       if (prevTextSizeRef.current === textSize) return;
       prevTextSizeRef.current = textSize;
@@ -232,7 +326,12 @@ export const AnnotationCanvas = forwardRef<
       setDraftText((prev) => (prev ? { ...prev, fontSize: nextFontSize } : null));
     }, [textSize, dpr]);
 
-    // Focus the transparent inline textarea cleanly after mount.
+    useEffect(() => {
+      if (prevTextBadgeRef.current === textBadge) return;
+      prevTextBadgeRef.current = textBadge;
+      setDraftText((prev) => (prev ? { ...prev, badge: textBadge } : null));
+    }, [textBadge]);
+
     useEffect(() => {
       if (!draftText) return;
       textFocusGuardUntilRef.current = performance.now() + 180;
@@ -246,17 +345,22 @@ export const AnnotationCanvas = forwardRef<
       return () => cancelAnimationFrame(frame);
     }, [draftText?.existingId, draftText?.x, draftText?.y]);
 
-    // Auto-size the transparent textarea to tightly wrap the typed text.
     useLayoutEffect(() => {
       if (!draftText || !mirrorRef.current) return;
       const rect = mirrorRef.current.getBoundingClientRect();
-      const displayFontPx = Math.max(10, draftText.fontSize * fitScale);
-      const maxWidth = Math.max(80, stageWidth - draftText.x * fitScale - 8);
+      const displayFontPx = Math.max(10, draftText.fontSize * displayScale);
+      const maxWidth = Math.max(
+        80,
+        (imgW - draftText.x) * displayScale - 8,
+      );
       setTextareaSize({
-        width: Math.min(Math.max(Math.ceil(rect.width) + 18, 48), maxWidth),
-        height: Math.max(Math.ceil(rect.height) + 4, Math.ceil(displayFontPx * 1.25)),
+        width: Math.min(Math.max(Math.ceil(rect.width) + 22, 54), maxWidth),
+        height: Math.max(
+          Math.ceil(rect.height) + 6,
+          Math.ceil(displayFontPx * 1.3),
+        ),
       });
-    }, [draftText, fitScale, stageWidth]);
+    }, [draftText, displayScale, imgW]);
 
     const openTextEditor = useCallback(
       (ann: TextAnnotation) => {
@@ -268,6 +372,7 @@ export const AnnotationCanvas = forwardRef<
           value: ann.text,
           color: ann.fill,
           fontSize: ann.fontSize,
+          badge: !!ann.badge,
         });
       },
       [onSelectId],
@@ -288,6 +393,7 @@ export const AnnotationCanvas = forwardRef<
               text: trimmed,
               fill: draftText.color,
               fontSize: draftText.fontSize,
+              badge: draftText.badge,
             });
             onSelectId(existing.id);
           }
@@ -301,12 +407,11 @@ export const AnnotationCanvas = forwardRef<
             text: trimmed,
             fill: draftText.color,
             fontSize: draftText.fontSize,
+            badge: draftText.badge,
           });
-          // Select immediately so corner resize handles & drag positioning are ready right away.
           onSelectId(newId);
         }
       } else if (draftText.existingId) {
-        // Clearing all text from an existing text annotation removes it cleanly.
         onDeleteAnnotation(draftText.existingId);
       }
       setDraftText(null);
@@ -344,7 +449,7 @@ export const AnnotationCanvas = forwardRef<
           try {
             return stage.toDataURL({
               mimeType: "image/png",
-              pixelRatio: 1 / fitScale,
+              pixelRatio: 1 / displayScale,
             });
           } finally {
             if (uiLayer) {
@@ -353,8 +458,17 @@ export const AnnotationCanvas = forwardRef<
             }
           }
         },
+        exportBaseForOcrDataUrl: () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = imgW;
+          canvas.height = imgH;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return null;
+          ctx.drawImage(baseImage, 0, 0, imgW, imgH);
+          return canvas.toDataURL("image/png");
+        },
       }),
-      [commitDraftText, fitScale, openTextEditor, selectedAnnotation],
+      [baseImage, commitDraftText, displayScale, imgH, imgW, openTextEditor, selectedAnnotation],
     );
 
     const getImagePointerPos = () => {
@@ -363,14 +477,16 @@ export const AnnotationCanvas = forwardRef<
       const pos = stage.getRelativePointerPosition();
       if (!pos) return null;
       return {
-        x: Math.min(Math.max(pos.x, 0), imgW),
-        y: Math.min(Math.max(pos.y, 0), imgH),
+        x: Math.min(Math.max(pos.x - padPx, 0), imgW),
+        y: Math.min(Math.max(pos.y - padPx, 0), imgH),
       };
     };
 
     const handleStageMouseDown = (
       event: Konva.KonvaEventObject<MouseEvent | TouchEvent>,
     ) => {
+      if (activeTool === "crop") return;
+
       if (draftText) {
         commitDraftText();
         return;
@@ -380,7 +496,6 @@ export const AnnotationCanvas = forwardRef<
       const clickedBackground =
         event.target === stage || event.target.name() === "base-screenshot";
 
-      // Clicking a Transformer handle should never spawn a new shape or text box.
       const clickedTransformer =
         event.target.getParent()?.getClassName() === "Transformer";
       if (clickedTransformer) {
@@ -398,7 +513,6 @@ export const AnnotationCanvas = forwardRef<
       if (!pos) return;
 
       if (activeTool === "text") {
-        // Clicking an existing text annotation is handled by KonvaText's onClick/onDblClick.
         if (event.target.name() === "text-annotation") {
           return;
         }
@@ -411,7 +525,28 @@ export const AnnotationCanvas = forwardRef<
           value: "",
           color,
           fontSize: Math.round(textSize * dpr),
+          badge: textBadge,
         });
+        return;
+      }
+
+      if (activeTool === "step") {
+        // Clicking an existing step badge lets the user drag it instead of spawning on top.
+        if (event.target.getParent()?.name() === "step-annotation") {
+          return;
+        }
+        const newStep: StepAnnotation = {
+          id: createAnnotationId(),
+          type: "step",
+          x: Math.round(pos.x),
+          y: Math.round(pos.y),
+          stepNumber: nextStepNumber,
+          fill: color,
+          radius: Math.round(15 * dpr),
+        };
+        onAddAnnotation(newStep);
+        onStepPlaced();
+        onSelectId(newStep.id);
         return;
       }
 
@@ -444,6 +579,18 @@ export const AnnotationCanvas = forwardRef<
         };
         draftShapeRef.current = draft;
         setDraftShape(draft);
+      } else if (activeTool === "pen" || activeTool === "highlighter") {
+        const isHi = activeTool === "highlighter";
+        const draft: FreehandAnnotation = {
+          id: createAnnotationId(),
+          type: activeTool,
+          points: [pos.x, pos.y],
+          stroke: color,
+          strokeWidth: isHi ? Math.round(scaledStroke * 3.8) : scaledStroke,
+          opacity: isHi ? 0.38 : 1,
+        };
+        draftShapeRef.current = draft;
+        setDraftShape(draft);
       } else if (activeTool === "blur") {
         const draft: BlurAnnotation = {
           id: createAnnotationId(),
@@ -459,7 +606,9 @@ export const AnnotationCanvas = forwardRef<
       }
     };
 
-    const handleStageMouseMove = () => {
+    const handleStageMouseMove = (
+      event: Konva.KonvaEventObject<MouseEvent | TouchEvent>,
+    ) => {
       if (!drawOriginRef.current || !draftShapeRef.current) return;
       const pos = getImagePointerPos();
       if (!pos) return;
@@ -468,9 +617,36 @@ export const AnnotationCanvas = forwardRef<
       const currentDraft = draftShapeRef.current;
 
       if (currentDraft.type === "arrow") {
+        let tx = pos.x;
+        let ty = pos.y;
+        const shiftHeld = "shiftKey" in event.evt && event.evt.shiftKey;
+        if (shiftHeld) {
+          const dx = tx - origin.x;
+          const dy = ty - origin.y;
+          const dist = Math.hypot(dx, dy);
+          const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+          tx = origin.x + Math.cos(angle) * dist;
+          ty = origin.y + Math.sin(angle) * dist;
+        }
         const next: ArrowAnnotation = {
           ...currentDraft,
-          points: [origin.x, origin.y, pos.x, pos.y],
+          points: [origin.x, origin.y, tx, ty],
+        };
+        draftShapeRef.current = next;
+        setDraftShape(next);
+      } else if (
+        currentDraft.type === "pen" ||
+        currentDraft.type === "highlighter"
+      ) {
+        const pts = currentDraft.points;
+        const lastX = pts[pts.length - 2] ?? origin.x;
+        const lastY = pts[pts.length - 1] ?? origin.y;
+        if (Math.hypot(pos.x - lastX, pos.y - lastY) < 2.2 * dpr) {
+          return;
+        }
+        const next: FreehandAnnotation = {
+          ...currentDraft,
+          points: [...pts, Math.round(pos.x), Math.round(pos.y)],
         };
         draftShapeRef.current = next;
         setDraftShape(next);
@@ -499,6 +675,10 @@ export const AnnotationCanvas = forwardRef<
         const [x1, y1, x2, y2] = finished.points;
         const length = Math.hypot(x2 - x1, y2 - y1);
         if (length >= minSpan) {
+          onAddAnnotation(finished);
+        }
+      } else if (finished.type === "pen" || finished.type === "highlighter") {
+        if (finished.points.length >= 4) {
           onAddAnnotation(finished);
         }
       } else if (finished.type === "rect" || finished.type === "blur") {
@@ -532,9 +712,11 @@ export const AnnotationCanvas = forwardRef<
 
     const isSelectMode = activeTool === "select";
     const isTextMode = activeTool === "text";
+    const isStepMode = activeTool === "step";
+    const isCropMode = activeTool === "crop";
 
     const renderAnnotation = (ann: Annotation, isDraft: boolean) => {
-      const draggable = isSelectMode && !isDraft;
+      const draggable = isSelectMode && !isDraft && !isCropMode;
 
       if (ann.type === "blur") {
         return (
@@ -553,6 +735,50 @@ export const AnnotationCanvas = forwardRef<
         );
       }
 
+      if (ann.type === "pen" || ann.type === "highlighter") {
+        const isSelectedLine = selectedId === ann.id;
+        return (
+          <Line
+            key={isDraft ? `draft-${ann.id}` : ann.id}
+            ref={(node) => {
+              if (!isDraft) registerNode(ann.id, node);
+            }}
+            points={ann.points}
+            stroke={ann.stroke}
+            strokeWidth={ann.strokeWidth}
+            opacity={ann.opacity}
+            tension={ann.type === "pen" ? 0.35 : 0.22}
+            lineCap="round"
+            lineJoin="round"
+            hitStrokeWidth={Math.max(16 * dpr, ann.strokeWidth * 2)}
+            shadowColor={isSelectedLine ? "#38bdf8" : undefined}
+            shadowBlur={isSelectedLine ? 8 * dpr : 0}
+            listening={!isDraft && !isCropMode}
+            draggable={draggable}
+            onClick={(e) => {
+              if (!isSelectMode) return;
+              e.cancelBubble = true;
+              onSelectId(ann.id);
+            }}
+            onTap={(e) => {
+              if (!isSelectMode) return;
+              e.cancelBubble = true;
+              onSelectId(ann.id);
+            }}
+            onDragEnd={(e) => {
+              const node = e.target;
+              const dx = node.x();
+              const dy = node.y();
+              node.position({ x: 0, y: 0 });
+              const shifted = ann.points.map((v, i) =>
+                Math.round(v + (i % 2 === 0 ? dx : dy)),
+              );
+              onUpdateAnnotation({ ...ann, points: shifted });
+            }}
+          />
+        );
+      }
+
       if (ann.type === "rect") {
         return (
           <Rect
@@ -567,9 +793,9 @@ export const AnnotationCanvas = forwardRef<
             stroke={ann.stroke}
             strokeWidth={ann.strokeWidth}
             fill={ann.fill}
-            cornerRadius={3 * dpr}
+            cornerRadius={4 * dpr}
             hitStrokeWidth={Math.max(12 * dpr, ann.strokeWidth * 2)}
-            listening={!isDraft}
+            listening={!isDraft && !isCropMode}
             draggable={draggable}
             onClick={(e) => {
               if (!isSelectMode) return;
@@ -626,7 +852,7 @@ export const AnnotationCanvas = forwardRef<
             shadowColor="rgba(0,0,0,0.45)"
             shadowBlur={4 * dpr}
             shadowOffset={{ x: 0, y: 1 * dpr }}
-            listening={!isDraft}
+            listening={!isDraft && !isCropMode}
             draggable={draggable}
             onClick={(e) => {
               if (!isSelectMode) return;
@@ -658,13 +884,165 @@ export const AnnotationCanvas = forwardRef<
         );
       }
 
-      // Text annotation: hide static node while actively editing it inline.
+      if (ann.type === "step") {
+        const isSelectedStep = selectedId === ann.id;
+        const r = ann.radius;
+        const label = String(ann.stepNumber);
+        const fontSize = Math.round(r * (label.length > 1 ? 0.95 : 1.15));
+        const textFill = isLightColor(ann.fill) ? "#09090b" : "#ffffff";
+
+        return (
+          <Group
+            key={ann.id}
+            name="step-annotation"
+            x={ann.x}
+            y={ann.y}
+            draggable={(isSelectMode || isStepMode) && !isCropMode}
+            listening={!isCropMode}
+            onClick={(e) => {
+              e.cancelBubble = true;
+              onSelectId(ann.id);
+            }}
+            onTap={(e) => {
+              e.cancelBubble = true;
+              onSelectId(ann.id);
+            }}
+            onDragEnd={(e) => {
+              onUpdateAnnotation({
+                ...ann,
+                x: Math.round(e.target.x()),
+                y: Math.round(e.target.y()),
+              });
+            }}
+          >
+            {isSelectedStep && (
+              <Circle
+                radius={r + 4 * dpr}
+                stroke="#38bdf8"
+                strokeWidth={2 * dpr}
+                dash={[4 * dpr, 3 * dpr]}
+                listening={false}
+              />
+            )}
+            <Circle
+              radius={r}
+              fill={ann.fill}
+              stroke="#ffffff"
+              strokeWidth={2.2 * dpr}
+              shadowColor="rgba(0,0,0,0.45)"
+              shadowBlur={6 * dpr}
+              shadowOffset={{ x: 0, y: 2 * dpr }}
+            />
+            <KonvaText
+              x={-r}
+              y={-r}
+              width={r * 2}
+              height={r * 2}
+              text={label}
+              fill={textFill}
+              fontSize={fontSize}
+              fontFamily={FONT_FAMILY}
+              fontStyle="700"
+              align="center"
+              verticalAlign="middle"
+              listening={false}
+            />
+          </Group>
+        );
+      }
+
+      // Text annotation: hide static node while editing inline
       if (draftText?.existingId === ann.id) {
         return null;
       }
 
       const isSelectedText = selectedId === ann.id;
-      const textDraggable = (isSelectMode || isTextMode || isSelectedText) && !isDraft;
+      const textDraggable =
+        (isSelectMode || isTextMode || isSelectedText) && !isDraft && !isCropMode;
+
+      const badgePadX = ann.badge ? Math.round(ann.fontSize * 0.42) : 0;
+      const badgePadY = ann.badge ? Math.round(ann.fontSize * 0.22) : 0;
+      const pillBg = isLightColor(ann.fill)
+        ? "rgba(11, 14, 22, 0.86)"
+        : "rgba(255, 255, 255, 0.92)";
+
+      if (ann.badge) {
+        const lines = ann.text.split("\n");
+        const longest = Math.max(...lines.map((l) => l.length), 1);
+        const approxW = Math.round(longest * ann.fontSize * 0.58 + badgePadX * 2);
+        const approxH = Math.round(
+          lines.length * ann.fontSize * 1.2 + badgePadY * 2,
+        );
+
+        return (
+          <Group
+            key={ann.id}
+            ref={(node) => {
+              if (!isDraft) registerNode(ann.id, node);
+            }}
+            x={ann.x}
+            y={ann.y}
+            draggable={textDraggable}
+            listening={!isCropMode}
+            onClick={(e) => {
+              e.cancelBubble = true;
+              if (isTextMode || isSelectedText) {
+                e.evt.preventDefault();
+                openTextEditor(ann);
+              } else {
+                onSelectId(ann.id);
+              }
+            }}
+            onDblClick={(e) => {
+              e.cancelBubble = true;
+              e.evt.preventDefault();
+              openTextEditor(ann);
+            }}
+            onDragEnd={(e) => {
+              onUpdateAnnotation({
+                ...ann,
+                x: Math.round(e.target.x()),
+                y: Math.round(e.target.y()),
+              });
+            }}
+            onTransformEnd={(e) => {
+              const node = e.target;
+              const scale = (Math.abs(node.scaleX()) + Math.abs(node.scaleY())) / 2;
+              node.scaleX(1);
+              node.scaleY(1);
+              onUpdateAnnotation({
+                ...ann,
+                x: Math.round(node.x()),
+                y: Math.round(node.y()),
+                fontSize: Math.max(10 * dpr, Math.round(ann.fontSize * scale)),
+              });
+            }}
+          >
+            <Rect
+              x={-badgePadX}
+              y={-badgePadY}
+              width={approxW}
+              height={approxH}
+              fill={pillBg}
+              cornerRadius={Math.round(ann.fontSize * 0.35)}
+              shadowColor="rgba(0,0,0,0.35)"
+              shadowBlur={8 * dpr}
+              shadowOffset={{ x: 0, y: 2 * dpr }}
+            />
+            <KonvaText
+              name="text-annotation"
+              x={0}
+              y={0}
+              text={ann.text}
+              fill={ann.fill}
+              fontSize={ann.fontSize}
+              fontFamily={FONT_FAMILY}
+              fontStyle="600"
+              lineHeight={1.2}
+            />
+          </Group>
+        );
+      }
 
       return (
         <KonvaText
@@ -685,14 +1063,13 @@ export const AnnotationCanvas = forwardRef<
           shadowBlur={4 * dpr}
           shadowOffset={{ x: 0, y: 1 * dpr }}
           draggable={textDraggable}
+          listening={!isCropMode}
           onClick={(e) => {
             e.cancelBubble = true;
             if (isTextMode) {
-              // Single click on existing text in Text mode opens transparent inline editing immediately.
               e.evt.preventDefault();
               openTextEditor(ann);
             } else if (isSelectMode) {
-              // 1st click selects (shows corner handles + S/M/L/XL); clicking again edits inline.
               if (isSelectedText) {
                 e.evt.preventDefault();
                 openTextEditor(ann);
@@ -740,24 +1117,35 @@ export const AnnotationCanvas = forwardRef<
     };
 
     const cursorClass =
-      activeTool === "select"
+      activeTool === "select" || activeTool === "crop"
         ? "cursor-default"
         : activeTool === "text"
           ? "cursor-text"
           : "cursor-crosshair";
 
-    const handleRadius = Math.max(5 / fitScale, 4 * dpr);
+    const handleRadius = Math.max(5 / displayScale, 4 * dpr);
     const isTransformingText = selectedAnnotation?.type === "text";
     const draftDisplayFontPx = draftText
-      ? Math.max(10, draftText.fontSize * fitScale)
+      ? Math.max(10, draftText.fontSize * displayScale)
       : 16;
+
+    const needsScroll =
+      isTallScrollable ||
+      stageWidth > viewport.width + 8 ||
+      stageHeight > viewport.height + 8;
 
     return (
       <div
         ref={containerRef}
-        className={`relative flex flex-1 justify-center bg-slate-100 p-3 select-none sm:p-6 dark:bg-[#0b0d13] ${
-          isTallScrollable
-            ? "items-start overflow-y-auto overflow-x-hidden"
+        onWheel={(e) => {
+          if (e.metaKey || e.ctrlKey) {
+            e.preventDefault();
+            onWheelZoom(e.deltaY);
+          }
+        }}
+        className={`relative flex flex-1 justify-center bg-slate-100 p-4 pb-16 select-none sm:p-6 sm:pb-16 dark:bg-[#090c13] ${
+          needsScroll
+            ? "items-start overflow-auto"
             : "items-center overflow-hidden"
         }`}
         style={{
@@ -767,15 +1155,15 @@ export const AnnotationCanvas = forwardRef<
         }}
       >
         <div
-          className={`relative shrink-0 overflow-hidden rounded-md shadow-[0_18px_48px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/10 dark:shadow-[0_24px_60px_rgba(0,0,0,0.65)] dark:ring-white/12 ${cursorClass}`}
+          className={`relative shrink-0 overflow-hidden rounded-lg shadow-[0_20px_54px_rgba(15,23,42,0.18)] ring-1 ring-slate-900/10 dark:shadow-[0_26px_68px_rgba(0,0,0,0.7)] dark:ring-white/12 ${cursorClass}`}
           style={{ width: stageWidth, height: stageHeight }}
         >
           <Stage
             ref={stageRef}
             width={stageWidth}
             height={stageHeight}
-            scaleX={fitScale}
-            scaleY={fitScale}
+            scaleX={displayScale}
+            scaleY={displayScale}
             onMouseDown={handleStageMouseDown}
             onMouseMove={handleStageMouseMove}
             onMouseUp={handleStageMouseUp}
@@ -783,117 +1171,350 @@ export const AnnotationCanvas = forwardRef<
             onTouchMove={handleStageMouseMove}
             onTouchEnd={handleStageMouseUp}
           >
-            {/* Content Layer: Screenshot + Annotations */}
+            {/* Content Layer: Optional Beautify Backdrop + Screenshot + Annotations */}
             <Layer>
-              <KonvaImage
-                name="base-screenshot"
-                image={baseImage}
-                x={0}
-                y={0}
-                width={imgW}
-                height={imgH}
-              />
+              {beautify.enabled && (
+                <>
+                  <Rect
+                    x={0}
+                    y={0}
+                    width={totalW}
+                    height={totalH}
+                    fillLinearGradientStartPoint={{ x: 0, y: 0 }}
+                    fillLinearGradientEndPoint={{ x: totalW, y: totalH }}
+                    fillLinearGradientColorStops={[
+                      0,
+                      activeBackdrop.stops[0],
+                      0.52,
+                      activeBackdrop.stops[1],
+                      1,
+                      activeBackdrop.stops[2],
+                    ]}
+                    listening={false}
+                  />
+                  {beautify.shadow && (
+                    <Rect
+                      x={padPx}
+                      y={padPx}
+                      width={imgW}
+                      height={imgH}
+                      cornerRadius={radiusPx}
+                      fill="#000000"
+                      shadowColor="rgba(0, 0, 0, 0.52)"
+                      shadowBlur={38 * dpr}
+                      shadowOffset={{ x: 0, y: 16 * dpr }}
+                      listening={false}
+                    />
+                  )}
+                </>
+              )}
 
-              {/* Render Blur redactions beneath vector overlays */}
-              {annotations
-                .filter((a) => a.type === "blur")
-                .map((ann) => renderAnnotation(ann, false))}
-              {draftShape?.type === "blur" &&
-                renderAnnotation(draftShape, true)}
+              {/* Clipped Screenshot + Annotations in native image coordinates */}
+              <Group
+                x={padPx}
+                y={padPx}
+                clipFunc={
+                  radiusPx > 0
+                    ? (ctx) => roundedRectClip(ctx, imgW, imgH, radiusPx)
+                    : undefined
+                }
+              >
+                <KonvaImage
+                  name="base-screenshot"
+                  image={baseImage}
+                  x={0}
+                  y={0}
+                  width={imgW}
+                  height={imgH}
+                />
 
-              {/* Render vector shapes & text above redactions */}
-              {annotations
-                .filter((a) => a.type !== "blur")
-                .map((ann) => renderAnnotation(ann, false))}
-              {draftShape &&
-                draftShape.type !== "blur" &&
-                renderAnnotation(draftShape, true)}
-            </Layer>
+                {/* Layer 1: Blur redactions */}
+                {annotations
+                  .filter((a) => a.type === "blur")
+                  .map((ann) => renderAnnotation(ann, false))}
+                {draftShape?.type === "blur" &&
+                  renderAnnotation(draftShape, true)}
 
-            {/* UI Overlay Layer: Selection handles (hidden automatically on PNG export) */}
-            <Layer ref={uiLayerRef}>
-              <Transformer
-                ref={transformerRef}
-                rotateEnabled={false}
-                keepRatio={isTransformingText}
-                enabledAnchors={isTransformingText ? CORNER_ANCHORS : ALL_ANCHORS}
-                borderStroke="#38bdf8"
-                borderStrokeWidth={1.5}
-                borderDash={isTransformingText ? [4, 3] : undefined}
-                padding={isTransformingText ? 4 : 0}
-                anchorFill="#ffffff"
-                anchorStroke="#38bdf8"
-                anchorSize={8}
-                anchorCornerRadius={2}
-                boundBoxFunc={(oldBox, newBox) => {
-                  if (newBox.width < 12 || newBox.height < 10) {
-                    return oldBox;
-                  }
-                  return newBox;
-                }}
-              />
+                {/* Layer 2: Highlighter strokes beneath sharp vector overlays */}
+                {annotations
+                  .filter((a) => a.type === "highlighter")
+                  .map((ann) => renderAnnotation(ann, false))}
+                {draftShape?.type === "highlighter" &&
+                  renderAnnotation(draftShape, true)}
 
-              {/* Visual frame for active blur draft so user clearly sees redaction bounds */}
-              {draftShape?.type === "blur" && (
+                {/* Layer 3: Sharp vector annotations, step counters & text */}
+                {annotations
+                  .filter((a) => a.type !== "blur" && a.type !== "highlighter")
+                  .map((ann) => renderAnnotation(ann, false))}
+                {draftShape &&
+                  draftShape.type !== "blur" &&
+                  draftShape.type !== "highlighter" &&
+                  renderAnnotation(draftShape, true)}
+              </Group>
+
+              {/* Subtle glossy glass border rim on beautified card */}
+              {beautify.enabled && (
                 <Rect
-                  x={draftShape.x}
-                  y={draftShape.y}
-                  width={draftShape.width}
-                  height={draftShape.height}
-                  stroke="#38bdf8"
-                  strokeWidth={1.5 / fitScale}
-                  dash={[5 / fitScale, 4 / fitScale]}
+                  x={padPx}
+                  y={padPx}
+                  width={imgW}
+                  height={imgH}
+                  cornerRadius={radiusPx}
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth={1.2 * dpr}
                   listening={false}
                 />
               )}
+            </Layer>
 
-              {/* Draggable endpoint handles when an Arrow is selected */}
-              {selectedAnnotation?.type === "arrow" && (
-                <>
-                  <Circle
-                    x={selectedAnnotation.points[0]}
-                    y={selectedAnnotation.points[1]}
-                    radius={handleRadius}
-                    fill="#ffffff"
+            {/* UI Overlay Layer: Selection handles & Crop overlay (hidden automatically on PNG export) */}
+            <Layer ref={uiLayerRef}>
+              <Group x={padPx} y={padPx}>
+                <Transformer
+                  ref={transformerRef}
+                  rotateEnabled={false}
+                  keepRatio={isTransformingText}
+                  enabledAnchors={
+                    isTransformingText ? CORNER_ANCHORS : ALL_ANCHORS
+                  }
+                  borderStroke="#38bdf8"
+                  borderStrokeWidth={1.5}
+                  borderDash={isTransformingText ? [4, 3] : undefined}
+                  padding={isTransformingText ? 4 : 0}
+                  anchorFill="#ffffff"
+                  anchorStroke="#38bdf8"
+                  anchorSize={8}
+                  anchorCornerRadius={2}
+                  boundBoxFunc={(oldBox, newBox) => {
+                    if (newBox.width < 12 || newBox.height < 10) {
+                      return oldBox;
+                    }
+                    return newBox;
+                  }}
+                />
+
+                {/* Visual frame for active blur draft */}
+                {draftShape?.type === "blur" && (
+                  <Rect
+                    x={draftShape.x}
+                    y={draftShape.y}
+                    width={draftShape.width}
+                    height={draftShape.height}
                     stroke="#38bdf8"
-                    strokeWidth={2 / fitScale}
-                    draggable
-                    onDragEnd={(e) => {
-                      const [, , x2, y2] = selectedAnnotation.points;
-                      onUpdateAnnotation({
-                        ...selectedAnnotation,
-                        points: [
-                          Math.round(e.target.x()),
-                          Math.round(e.target.y()),
-                          x2,
-                          y2,
-                        ],
-                      });
-                    }}
+                    strokeWidth={1.5 / displayScale}
+                    dash={[5 / displayScale, 4 / displayScale]}
+                    listening={false}
                   />
-                  <Circle
-                    x={selectedAnnotation.points[2]}
-                    y={selectedAnnotation.points[3]}
-                    radius={handleRadius}
-                    fill="#38bdf8"
-                    stroke="#ffffff"
-                    strokeWidth={2 / fitScale}
-                    draggable
-                    onDragEnd={(e) => {
-                      const [x1, y1] = selectedAnnotation.points;
-                      onUpdateAnnotation({
-                        ...selectedAnnotation,
-                        points: [
-                          x1,
-                          y1,
-                          Math.round(e.target.x()),
-                          Math.round(e.target.y()),
-                        ],
-                      });
-                    }}
-                  />
-                </>
-              )}
+                )}
+
+                {/* Draggable endpoint handles when an Arrow is selected */}
+                {!isCropMode && selectedAnnotation?.type === "arrow" && (
+                  <>
+                    <Circle
+                      x={selectedAnnotation.points[0]}
+                      y={selectedAnnotation.points[1]}
+                      radius={handleRadius}
+                      fill="#ffffff"
+                      stroke="#38bdf8"
+                      strokeWidth={2 / displayScale}
+                      draggable
+                      onDragEnd={(e) => {
+                        const [, , x2, y2] = selectedAnnotation.points;
+                        onUpdateAnnotation({
+                          ...selectedAnnotation,
+                          points: [
+                            Math.round(e.target.x()),
+                            Math.round(e.target.y()),
+                            x2,
+                            y2,
+                          ],
+                        });
+                      }}
+                    />
+                    <Circle
+                      x={selectedAnnotation.points[2]}
+                      y={selectedAnnotation.points[3]}
+                      radius={handleRadius}
+                      fill="#38bdf8"
+                      stroke="#ffffff"
+                      strokeWidth={2 / displayScale}
+                      draggable
+                      onDragEnd={(e) => {
+                        const [x1, y1] = selectedAnnotation.points;
+                        onUpdateAnnotation({
+                          ...selectedAnnotation,
+                          points: [
+                            x1,
+                            y1,
+                            Math.round(e.target.x()),
+                            Math.round(e.target.y()),
+                          ],
+                        });
+                      }}
+                    />
+                  </>
+                )}
+
+                {/* Interactive Post-Capture Crop Overlay */}
+                {isCropMode && cropRect && (
+                  <>
+                    {/* 4-quadrant dimmed mask outside crop bounds */}
+                    <Rect
+                      x={0}
+                      y={0}
+                      width={imgW}
+                      height={Math.max(0, cropRect.y)}
+                      fill="rgba(5, 8, 15, 0.62)"
+                      listening={false}
+                    />
+                    <Rect
+                      x={0}
+                      y={cropRect.y + cropRect.height}
+                      width={imgW}
+                      height={Math.max(0, imgH - (cropRect.y + cropRect.height))}
+                      fill="rgba(5, 8, 15, 0.62)"
+                      listening={false}
+                    />
+                    <Rect
+                      x={0}
+                      y={cropRect.y}
+                      width={Math.max(0, cropRect.x)}
+                      height={cropRect.height}
+                      fill="rgba(5, 8, 15, 0.62)"
+                      listening={false}
+                    />
+                    <Rect
+                      x={cropRect.x + cropRect.width}
+                      y={cropRect.y}
+                      width={Math.max(0, imgW - (cropRect.x + cropRect.width))}
+                      height={cropRect.height}
+                      fill="rgba(5, 8, 15, 0.62)"
+                      listening={false}
+                    />
+
+                    {/* Rule-of-thirds subtle crop guides */}
+                    <Line
+                      points={[
+                        cropRect.x + cropRect.width / 3,
+                        cropRect.y,
+                        cropRect.x + cropRect.width / 3,
+                        cropRect.y + cropRect.height,
+                      ]}
+                      stroke="rgba(255,255,255,0.22)"
+                      strokeWidth={1 / displayScale}
+                      listening={false}
+                    />
+                    <Line
+                      points={[
+                        cropRect.x + (cropRect.width * 2) / 3,
+                        cropRect.y,
+                        cropRect.x + (cropRect.width * 2) / 3,
+                        cropRect.y + cropRect.height,
+                      ]}
+                      stroke="rgba(255,255,255,0.22)"
+                      strokeWidth={1 / displayScale}
+                      listening={false}
+                    />
+                    <Line
+                      points={[
+                        cropRect.x,
+                        cropRect.y + cropRect.height / 3,
+                        cropRect.x + cropRect.width,
+                        cropRect.y + cropRect.height / 3,
+                      ]}
+                      stroke="rgba(255,255,255,0.22)"
+                      strokeWidth={1 / displayScale}
+                      listening={false}
+                    />
+                    <Line
+                      points={[
+                        cropRect.x,
+                        cropRect.y + (cropRect.height * 2) / 3,
+                        cropRect.x + cropRect.width,
+                        cropRect.y + (cropRect.height * 2) / 3,
+                      ]}
+                      stroke="rgba(255,255,255,0.22)"
+                      strokeWidth={1 / displayScale}
+                      listening={false}
+                    />
+
+                    {/* Interactive draggable/resizable Crop Frame */}
+                    <Rect
+                      ref={cropRectNodeRef}
+                      x={cropRect.x}
+                      y={cropRect.y}
+                      width={cropRect.width}
+                      height={cropRect.height}
+                      stroke="#38bdf8"
+                      strokeWidth={2 / displayScale}
+                      fill="rgba(56, 189, 248, 0.03)"
+                      draggable
+                      dragBoundFunc={(pos) => {
+                        const stageX = pos.x / displayScale - padPx;
+                        const stageY = pos.y / displayScale - padPx;
+                        const clampedX = Math.min(
+                          Math.max(0, stageX),
+                          Math.max(0, imgW - cropRect.width),
+                        );
+                        const clampedY = Math.min(
+                          Math.max(0, stageY),
+                          Math.max(0, imgH - cropRect.height),
+                        );
+                        return {
+                          x: (clampedX + padPx) * displayScale,
+                          y: (clampedY + padPx) * displayScale,
+                        };
+                      }}
+                      onDragMove={(e) => {
+                        onCropRectChange({
+                          ...cropRect,
+                          x: Math.round(e.target.x()),
+                          y: Math.round(e.target.y()),
+                        });
+                      }}
+                      onTransformEnd={(e) => {
+                        const node = e.target;
+                        const sx = node.scaleX();
+                        const sy = node.scaleY();
+                        node.scaleX(1);
+                        node.scaleY(1);
+                        const nx = Math.max(0, Math.round(node.x()));
+                        const ny = Math.max(0, Math.round(node.y()));
+                        const nw = Math.min(
+                          imgW - nx,
+                          Math.max(24, Math.round(node.width() * sx)),
+                        );
+                        const nh = Math.min(
+                          imgH - ny,
+                          Math.max(24, Math.round(node.height() * sy)),
+                        );
+                        onCropRectChange({ x: nx, y: ny, width: nw, height: nh });
+                      }}
+                    />
+
+                    <Transformer
+                      ref={cropTransformerRef}
+                      rotateEnabled={false}
+                      keepRatio={cropAspect !== "free"}
+                      enabledAnchors={
+                        cropAspect === "free" ? ALL_ANCHORS : CORNER_ANCHORS
+                      }
+                      borderStroke="#38bdf8"
+                      borderStrokeWidth={2}
+                      anchorFill="#ffffff"
+                      anchorStroke="#38bdf8"
+                      anchorSize={10}
+                      anchorCornerRadius={3}
+                      boundBoxFunc={(oldBox, newBox) => {
+                        if (newBox.width < 24 || newBox.height < 24) {
+                          return oldBox;
+                        }
+                        return newBox;
+                      }}
+                    />
+                  </>
+                )}
+              </Group>
             </Layer>
           </Stage>
 
@@ -948,8 +1569,14 @@ export const AnnotationCanvas = forwardRef<
                 }
               }}
               style={{
-                left: Math.min(draftText.x * fitScale, Math.max(0, stageWidth - 60)),
-                top: Math.min(draftText.y * fitScale, Math.max(0, stageHeight - 28)),
+                left: Math.min(
+                  (padPx + draftText.x) * displayScale,
+                  Math.max(0, stageWidth - 60),
+                ),
+                top: Math.min(
+                  (padPx + draftText.y) * displayScale,
+                  Math.max(0, stageHeight - 28),
+                ),
                 width: `${textareaSize.width}px`,
                 height: `${textareaSize.height}px`,
                 color: draftText.color,
@@ -958,11 +1585,20 @@ export const AnnotationCanvas = forwardRef<
                 fontFamily: FONT_FAMILY,
                 fontWeight: 600,
                 lineHeight: 1.2,
-                textShadow: "0 1px 4px rgba(0, 0, 0, 0.65)",
+                textShadow: draftText.badge
+                  ? "none"
+                  : "0 1px 4px rgba(0, 0, 0, 0.65)",
+                backgroundColor: draftText.badge
+                  ? isLightColor(draftText.color)
+                    ? "rgba(11, 14, 22, 0.86)"
+                    : "rgba(255, 255, 255, 0.92)"
+                  : "transparent",
+                borderRadius: draftText.badge ? "6px" : "0px",
+                padding: draftText.badge ? "2px 6px" : "0px",
                 userSelect: "text",
                 WebkitUserSelect: "text",
               }}
-              className="absolute z-30 select-text resize-none overflow-hidden border-0 bg-transparent p-0 outline-1 outline-dashed outline-sky-400/55 outline-offset-2 placeholder:text-white/40"
+              className="absolute z-30 select-text resize-none overflow-hidden border-0 outline-1 outline-dashed outline-sky-400/55 outline-offset-2 placeholder:text-white/40"
             />
           )}
         </div>

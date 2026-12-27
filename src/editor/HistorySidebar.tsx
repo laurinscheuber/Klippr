@@ -1,5 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Copy, FolderOpen, Image as ImageIcon, Trash2 } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  Image as ImageIcon,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { getHistoryThumbnailBlobUrl } from "../lib/ipc";
 import type { HistoryItem } from "../types/capture";
 
@@ -8,26 +15,41 @@ interface HistorySidebarProps {
   activeFilename: string | null;
   onSelectItem: (filename: string) => void;
   onCopyItem: (filename: string) => void;
+  onRevealItem: (filename: string) => void;
   onDeleteItem: (filename: string) => void;
+  onNewCapture: () => void;
   onOpenFolder: () => void;
   onCloseOverlay?: () => void;
+}
+
+type DateBucket = "Today" | "Yesterday" | "Earlier";
+
+function getDateBucket(ms: number): DateBucket {
+  if (!ms) return "Earlier";
+  const date = new Date(ms);
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+
+  if (date.getTime() >= startOfToday) return "Today";
+  if (date.getTime() >= startOfYesterday) return "Yesterday";
+  return "Earlier";
 }
 
 function formatTimestamp(ms: number): string {
   if (!ms) return "";
   const date = new Date(ms);
-  const now = new Date();
-  const isToday =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-
+  const bucket = getDateBucket(ms);
   const time = date.toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
   });
 
-  if (isToday) {
+  if (bucket === "Today" || bucket === "Yesterday") {
     return time;
   }
 
@@ -50,6 +72,7 @@ interface ThumbnailCardProps {
   isActive: boolean;
   onSelect: () => void;
   onCopy: () => void;
+  onReveal: () => void;
   onDelete: () => void;
 }
 
@@ -58,6 +81,7 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = ({
   isActive,
   onSelect,
   onCopy,
+  onReveal,
   onDelete,
 }) => {
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
@@ -124,27 +148,41 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = ({
           <ImageIcon className="h-4 w-4 text-slate-400 dark:text-zinc-700" />
         )}
 
-        {/* Quick hover actions */}
-        <div className="absolute right-1 top-1 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+        {/* Quick hover & keyboard focus-within actions */}
+        <div className="absolute right-1 top-1 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           <button
             type="button"
             title="Copy screenshot to clipboard"
+            aria-label="Copy screenshot"
             onClick={(e) => {
               e.stopPropagation();
               onCopy();
             }}
-            className="flex h-6 w-6 items-center justify-center rounded bg-slate-900/80 text-white shadow hover:bg-sky-500 hover:text-white dark:bg-zinc-950/85 dark:text-zinc-200 dark:hover:text-zinc-950"
+            className="klippr-press flex h-6 w-6 items-center justify-center rounded bg-slate-900/82 text-white shadow hover:bg-sky-500 dark:bg-zinc-950/88 dark:text-zinc-200 dark:hover:text-zinc-950"
           >
             <Copy className="h-3 w-3" />
           </button>
           <button
             type="button"
+            title="Reveal in folder"
+            aria-label="Reveal in folder"
+            onClick={(e) => {
+              e.stopPropagation();
+              onReveal();
+            }}
+            className="klippr-press flex h-6 w-6 items-center justify-center rounded bg-slate-900/82 text-white shadow hover:bg-slate-700 dark:bg-zinc-950/88 dark:text-zinc-200 dark:hover:bg-zinc-700"
+          >
+            <ExternalLink className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
             title="Delete screenshot"
+            aria-label="Delete screenshot"
             onClick={(e) => {
               e.stopPropagation();
               onDelete();
             }}
-            className="flex h-6 w-6 items-center justify-center rounded bg-slate-900/80 text-white shadow hover:bg-red-500 dark:bg-zinc-950/85 dark:text-zinc-300 dark:hover:text-white"
+            className="klippr-press flex h-6 w-6 items-center justify-center rounded bg-slate-900/82 text-white shadow hover:bg-red-500 dark:bg-zinc-950/88 dark:text-zinc-300 dark:hover:text-white"
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -169,10 +207,26 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   activeFilename,
   onSelectItem,
   onCopyItem,
+  onRevealItem,
   onDeleteItem,
+  onNewCapture,
   onOpenFolder,
   onCloseOverlay,
 }) => {
+  const grouped = useMemo(() => {
+    const map: Record<DateBucket, HistoryItem[]> = {
+      Today: [],
+      Yesterday: [],
+      Earlier: [],
+    };
+    for (const item of items) {
+      map[getDateBucket(item.createdMs)].push(item);
+    }
+    return (["Today", "Yesterday", "Earlier"] as DateBucket[])
+      .map((label) => ({ label, items: map[label] }))
+      .filter((g) => g.items.length > 0);
+  }, [items]);
+
   return (
     <>
       {/* Backdrop on narrow viewports (< md) where sidebar slides over canvas */}
@@ -183,9 +237,9 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
         />
       )}
 
-      <aside className="fixed bottom-0 left-0 top-13 z-30 flex w-48 shrink-0 flex-col border-r border-slate-200 bg-slate-50 shadow-xl select-none md:static md:z-auto md:w-44 md:shadow-none lg:w-48 dark:border-white/10 dark:bg-[#11141c]">
+      <aside className="fixed bottom-0 left-0 top-13 z-30 flex w-52 shrink-0 flex-col border-r border-slate-200 bg-slate-50 shadow-xl select-none md:static md:z-auto md:w-46 md:shadow-none lg:w-50 dark:border-white/10 dark:bg-[#10131c]">
         {/* Header */}
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200/80 px-3 dark:border-white/8">
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200/80 px-2.5 dark:border-white/8">
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-semibold tracking-wide text-slate-600 uppercase dark:text-zinc-300">
               Recent
@@ -195,18 +249,30 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
             </span>
           </div>
 
-          <button
-            type="button"
-            title="Open screenshots folder"
-            onClick={onOpenFolder}
-            className="flex h-6 w-6 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-white/8 dark:hover:text-zinc-100"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              title="New area capture"
+              aria-label="New area capture"
+              onClick={onNewCapture}
+              className="klippr-press flex h-6 w-6 items-center justify-center rounded text-sky-600 hover:bg-sky-500/12 dark:text-sky-400 dark:hover:bg-sky-400/15"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Open screenshots folder"
+              aria-label="Open screenshots folder"
+              onClick={onOpenFolder}
+              className="klippr-press flex h-6 w-6 items-center justify-center rounded text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-zinc-400 dark:hover:bg-white/8 dark:hover:text-zinc-100"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
-        {/* Scrollable thumbnail list */}
-        <div className="flex-1 space-y-2 overflow-y-auto p-2">
+        {/* Date-grouped scrollable thumbnail list */}
+        <div className="flex-1 space-y-3 overflow-y-auto p-2">
           {items.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-2 py-8 text-center">
               <ImageIcon className="mb-2 h-6 w-6 text-slate-300 dark:text-zinc-700" />
@@ -218,20 +284,35 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
               </p>
             </div>
           ) : (
-            items.map((item) => (
-              <ThumbnailCard
-                key={item.filename}
-                item={item}
-                isActive={item.filename === activeFilename}
-                onSelect={() => {
-                  onSelectItem(item.filename);
-                  if (window.innerWidth < 768) {
-                    onCloseOverlay?.();
-                  }
-                }}
-                onCopy={() => onCopyItem(item.filename)}
-                onDelete={() => onDeleteItem(item.filename)}
-              />
+            grouped.map((group) => (
+              <section key={group.label} aria-label={group.label}>
+                <div className="mb-1.5 flex items-center justify-between px-1">
+                  <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase dark:text-zinc-500">
+                    {group.label}
+                  </span>
+                  <span className="text-[10px] text-slate-400 tabular-nums dark:text-zinc-600">
+                    {group.items.length}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {group.items.map((item) => (
+                    <ThumbnailCard
+                      key={item.filename}
+                      item={item}
+                      isActive={item.filename === activeFilename}
+                      onSelect={() => {
+                        onSelectItem(item.filename);
+                        if (window.innerWidth < 768) {
+                          onCloseOverlay?.();
+                        }
+                      }}
+                      onCopy={() => onCopyItem(item.filename)}
+                      onReveal={() => onRevealItem(item.filename)}
+                      onDelete={() => onDeleteItem(item.filename)}
+                    />
+                  ))}
+                </div>
+              </section>
             ))
           )}
         </div>

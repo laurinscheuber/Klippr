@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { KlipprReticleIcon } from "../components/KlipprIcons";
 import {
   beginScrollingCapture,
   cancelCapture,
+  copyTextToClipboard,
   cropImage,
   getCaptureImageBlobUrl,
   getCaptureState,
@@ -13,6 +15,7 @@ import {
   EVENT_OVERLAY_CLEAR,
   EVENT_SETTINGS_UPDATED,
   type CaptureMetadata,
+  type WindowRect,
 } from "../types/capture";
 import type { AppSettings } from "../types/settings";
 
@@ -29,20 +32,43 @@ interface SelectionRect {
 }
 
 const MIN_SELECTION_PX = 4;
+const LOUPE_GRID = 11; // 11x11 odd pixel grid -> exact center pixel
+const LOUPE_CELL = 10; // 110x110 canvas
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const toHex = (n: number) => n.toString(16).padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+}
 
 export const OverlayApp: React.FC = () => {
   const [capture, setCapture] = useState<CaptureMetadata | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [isImageLoaded, setIsImageLoaded] = useState(false);
   const [instantCopyMode, setInstantCopyMode] = useState(false);
+  const [windowSnapActive, setWindowSnapActive] = useState(false);
+  const [copiedHexBanner, setCopiedHexBanner] = useState<string | null>(null);
 
-  // Refs for zero-lag 120fps GPU-composited crosshair & selection updates (zero React re-renders on pointermove).
+  // Refs for zero-lag 120fps GPU-composited crosshair, loupe & selection updates.
   const captureRef = useRef<CaptureMetadata | null>(null);
   const imageUrlRef = useRef<string | null>(null);
   const activeCaptureIdRef = useRef<number | null>(null);
+  const imgElRef = useRef<HTMLImageElement | null>(null);
+
   const dragStartRef = useRef<Point | null>(null);
+  const currentRectRef = useRef<SelectionRect | null>(null);
+  const lastPointerRef = useRef<Point | null>(null);
+  const spaceHeldRef = useRef(false);
+  const windowSnapRef = useRef(false);
+  const snappedWindowRef = useRef<WindowRect | null>(null);
+  const loupeEnabledRef = useRef(true);
+  const currentHexRef = useRef<string>("#38BDF8");
   const isSubmittingRef = useRef(false);
 
+  // Tiny offscreen 1x1 sampler canvas so we never allocate per-frame ImageData
+  const samplerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const samplerCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+
+  // Direct DOM refs
   const hLineRef = useRef<HTMLDivElement | null>(null);
   const vLineRef = useRef<HTMLDivElement | null>(null);
   const idleVeilRef = useRef<HTMLDivElement | null>(null);
@@ -56,16 +82,31 @@ export const OverlayApp: React.FC = () => {
   const selBorderRef = useRef<HTMLDivElement | null>(null);
   const badgeRef = useRef<HTMLDivElement | null>(null);
   const badgeTextRef = useRef<HTMLSpanElement | null>(null);
+  const badgeWindowRef = useRef<HTMLSpanElement | null>(null);
+
+  const loupeBoxRef = useRef<HTMLDivElement | null>(null);
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loupeSwatchRef = useRef<HTMLSpanElement | null>(null);
+  const loupeHexRef = useRef<HTMLSpanElement | null>(null);
+  const loupeCoordRef = useRef<HTMLDivElement | null>(null);
 
   const hideCrosshair = useCallback(() => {
     if (hLineRef.current) hLineRef.current.style.opacity = "0";
     if (vLineRef.current) vLineRef.current.style.opacity = "0";
   }, []);
 
+  const hideLoupe = useCallback(() => {
+    if (loupeBoxRef.current) loupeBoxRef.current.style.opacity = "0";
+  }, []);
+
   const hideSelectionDom = useCallback(() => {
     if (selGroupRef.current) selGroupRef.current.style.display = "none";
     if (idleVeilRef.current) idleVeilRef.current.style.display = "block";
-    if (hintPillRef.current) hintPillRef.current.style.display = "block";
+    if (hintPillRef.current) hintPillRef.current.style.display = "flex";
+    if (badgeWindowRef.current) {
+      badgeWindowRef.current.textContent = "";
+      badgeWindowRef.current.style.display = "none";
+    }
   }, []);
 
   const clearOverlayState = useCallback(() => {
@@ -76,13 +117,21 @@ export const OverlayApp: React.FC = () => {
     activeCaptureIdRef.current = null;
     captureRef.current = null;
     dragStartRef.current = null;
+    currentRectRef.current = null;
+    lastPointerRef.current = null;
+    spaceHeldRef.current = false;
+    windowSnapRef.current = false;
+    snappedWindowRef.current = null;
     isSubmittingRef.current = false;
     hideCrosshair();
+    hideLoupe();
     hideSelectionDom();
+    setWindowSnapActive(false);
+    setCopiedHexBanner(null);
     setImageUrl(null);
     setIsImageLoaded(false);
     setCapture(null);
-  }, [hideCrosshair, hideSelectionDom]);
+  }, [hideCrosshair, hideLoupe, hideSelectionDom]);
 
   const loadCapture = useCallback(
     async (meta: CaptureMetadata) => {
@@ -92,9 +141,16 @@ export const OverlayApp: React.FC = () => {
       activeCaptureIdRef.current = meta.captureId;
       captureRef.current = meta;
       dragStartRef.current = null;
+      currentRectRef.current = null;
+      spaceHeldRef.current = false;
+      windowSnapRef.current = false;
+      snappedWindowRef.current = null;
       isSubmittingRef.current = false;
       hideCrosshair();
+      hideLoupe();
       hideSelectionDom();
+      setWindowSnapActive(false);
+      setCopiedHexBanner(null);
       setIsImageLoaded(false);
       setCapture(meta);
 
@@ -114,8 +170,17 @@ export const OverlayApp: React.FC = () => {
         await cancelCapture().catch(() => {});
       }
     },
-    [hideCrosshair, hideSelectionDom],
+    [hideCrosshair, hideLoupe, hideSelectionDom],
   );
+
+  useEffect(() => {
+    // Initialize lightweight 1x1 sampler canvas once.
+    const c = document.createElement("canvas");
+    c.width = 1;
+    c.height = 1;
+    samplerCanvasRef.current = c;
+    samplerCtxRef.current = c.getContext("2d", { willReadFrequently: true });
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -182,17 +247,6 @@ export const OverlayApp: React.FC = () => {
     });
   }, [clearOverlayState]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        void handleCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleCancel]);
-
   const computeRect = useCallback(
     (start: Point, current: Point, lockSquare: boolean): SelectionRect => {
       let dx = current.x - start.x;
@@ -219,71 +273,355 @@ export const OverlayApp: React.FC = () => {
     [],
   );
 
-  // Direct GPU DOM update for selection cutout & dimension badge — zero React re-renders.
-  const paintSelectionDom = useCallback((rect: SelectionRect) => {
+  // Direct GPU DOM update for selection cutout, Klippr viewfinder brackets & badge — zero React re-renders.
+  const paintSelectionDom = useCallback(
+    (rect: SelectionRect, windowLabel?: string) => {
+      const vw = window.innerWidth || 1;
+      const vh = window.innerHeight || 1;
+      const cap = captureRef.current;
+      const scaleX = cap ? cap.physicalWidth / vw : window.devicePixelRatio || 1;
+      const scaleY = cap ? cap.physicalHeight / vh : window.devicePixelRatio || 1;
+
+      if (selGroupRef.current) selGroupRef.current.style.display = "block";
+      if (idleVeilRef.current) idleVeilRef.current.style.display = "none";
+      if (hintPillRef.current && !windowLabel) {
+        hintPillRef.current.style.display = "none";
+      }
+
+      const bottom = rect.y + rect.height;
+      const right = rect.x + rect.width;
+
+      if (maskTopRef.current) {
+        maskTopRef.current.style.height = `${rect.y}px`;
+      }
+      if (maskBottomRef.current) {
+        maskBottomRef.current.style.transform = `translate3d(0, ${bottom}px, 0)`;
+        maskBottomRef.current.style.height = `${Math.max(0, vh - bottom)}px`;
+      }
+      if (maskLeftRef.current) {
+        maskLeftRef.current.style.transform = `translate3d(0, ${rect.y}px, 0)`;
+        maskLeftRef.current.style.width = `${rect.x}px`;
+        maskLeftRef.current.style.height = `${rect.height}px`;
+      }
+      if (maskRightRef.current) {
+        maskRightRef.current.style.transform = `translate3d(${right}px, ${rect.y}px, 0)`;
+        maskRightRef.current.style.width = `${Math.max(0, vw - right)}px`;
+        maskRightRef.current.style.height = `${rect.height}px`;
+      }
+
+      if (selBorderRef.current) {
+        selBorderRef.current.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`;
+        selBorderRef.current.style.width = `${rect.width}px`;
+        selBorderRef.current.style.height = `${rect.height}px`;
+      }
+
+      const physW = Math.max(1, Math.round(rect.width * scaleX));
+      const physH = Math.max(1, Math.round(rect.height * scaleY));
+      if (badgeTextRef.current) {
+        badgeTextRef.current.textContent = `${physW} × ${physH}`;
+      }
+
+      if (badgeWindowRef.current) {
+        if (windowLabel) {
+          badgeWindowRef.current.textContent = windowLabel;
+          badgeWindowRef.current.style.display = "inline-block";
+        } else {
+          badgeWindowRef.current.textContent = "";
+          badgeWindowRef.current.style.display = "none";
+        }
+      }
+
+      if (badgeRef.current) {
+        const badgeEstW = windowLabel ? 240 : 124;
+        const badgeEstH = 30;
+        const placeBelow = rect.y < badgeEstH + 14;
+        const badgeTop = placeBelow
+          ? Math.min(bottom + 10, vh - badgeEstH - 8)
+          : rect.y - badgeEstH - 10;
+        const badgeLeft = Math.min(
+          Math.max(rect.x, 8),
+          Math.max(8, vw - badgeEstW - 8),
+        );
+        badgeRef.current.style.transform = `translate3d(${badgeLeft}px, ${badgeTop}px, 0)`;
+      }
+    },
+    [],
+  );
+
+  // Zero-alloc GPU pixel magnifier & live HEX eyedropper update.
+  const updateLoupe = useCallback((clientX: number, clientY: number) => {
+    const loupeBox = loupeBoxRef.current;
+    const loupeCanvas = loupeCanvasRef.current;
+    const img = imgElRef.current;
+    const cap = captureRef.current;
+
+    if (
+      !loupeEnabledRef.current ||
+      windowSnapRef.current ||
+      !loupeBox ||
+      !loupeCanvas ||
+      !img ||
+      !img.complete ||
+      img.naturalWidth === 0 ||
+      !cap
+    ) {
+      if (loupeBox) loupeBox.style.opacity = "0";
+      return;
+    }
+
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
-    const cap = captureRef.current;
-    const scaleX = cap ? cap.physicalWidth / vw : window.devicePixelRatio || 1;
-    const scaleY = cap ? cap.physicalHeight / vh : window.devicePixelRatio || 1;
+    const scaleX = img.naturalWidth / vw;
+    const scaleY = img.naturalHeight / vh;
+    const px = Math.min(
+      img.naturalWidth - 1,
+      Math.max(0, Math.floor(clientX * scaleX)),
+    );
+    const py = Math.min(
+      img.naturalHeight - 1,
+      Math.max(0, Math.floor(clientY * scaleY)),
+    );
 
-    if (selGroupRef.current) selGroupRef.current.style.display = "block";
-    if (idleVeilRef.current) idleVeilRef.current.style.display = "none";
-    if (hintPillRef.current) hintPillRef.current.style.display = "none";
+    const ctx = loupeCanvas.getContext("2d");
+    if (ctx) {
+      const half = Math.floor(LOUPE_GRID / 2);
+      ctx.fillStyle = "#090c14";
+      ctx.fillRect(0, 0, LOUPE_GRID * LOUPE_CELL, LOUPE_GRID * LOUPE_CELL);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        img,
+        px - half,
+        py - half,
+        LOUPE_GRID,
+        LOUPE_GRID,
+        0,
+        0,
+        LOUPE_GRID * LOUPE_CELL,
+        LOUPE_GRID * LOUPE_CELL,
+      );
 
-    const bottom = rect.y + rect.height;
-    const right = rect.x + rect.width;
+      // Subtle pixel gridlines
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i < LOUPE_GRID; i++) {
+        const pos = i * LOUPE_CELL + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(pos, 0);
+        ctx.lineTo(pos, LOUPE_GRID * LOUPE_CELL);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, pos);
+        ctx.lineTo(LOUPE_GRID * LOUPE_CELL, pos);
+        ctx.stroke();
+      }
 
-    // Four lightweight dimmed backdrop bands around the cutout (avoids expensive huge box-shadow).
-    if (maskTopRef.current) {
-      maskTopRef.current.style.height = `${rect.y}px`;
-    }
-    if (maskBottomRef.current) {
-      maskBottomRef.current.style.transform = `translate3d(0, ${bottom}px, 0)`;
-      maskBottomRef.current.style.height = `${Math.max(0, vh - bottom)}px`;
-    }
-    if (maskLeftRef.current) {
-      maskLeftRef.current.style.transform = `translate3d(0, ${rect.y}px, 0)`;
-      maskLeftRef.current.style.width = `${rect.x}px`;
-      maskLeftRef.current.style.height = `${rect.height}px`;
-    }
-    if (maskRightRef.current) {
-      maskRightRef.current.style.transform = `translate3d(${right}px, ${rect.y}px, 0)`;
-      maskRightRef.current.style.width = `${Math.max(0, vw - right)}px`;
-      maskRightRef.current.style.height = `${rect.height}px`;
-    }
-
-    if (selBorderRef.current) {
-      selBorderRef.current.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`;
-      selBorderRef.current.style.width = `${rect.width}px`;
-      selBorderRef.current.style.height = `${rect.height}px`;
+      // Signature Klippr cyan target pixel highlight
+      const centerPos = half * LOUPE_CELL;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(centerPos + 0.75, centerPos + 0.75, LOUPE_CELL - 1.5, LOUPE_CELL - 1.5);
     }
 
-    const physW = Math.max(1, Math.round(rect.width * scaleX));
-    const physH = Math.max(1, Math.round(rect.height * scaleY));
-    if (badgeTextRef.current) {
-      badgeTextRef.current.textContent = `${physW} × ${physH}`;
+    // Read center pixel exact HEX color
+    const sCtx = samplerCtxRef.current;
+    if (sCtx) {
+      sCtx.drawImage(img, px, py, 1, 1, 0, 0, 1, 1);
+      const pixel = sCtx.getImageData(0, 0, 1, 1).data;
+      const hex = rgbToHex(pixel[0], pixel[1], pixel[2]);
+      currentHexRef.current = hex;
+      if (loupeSwatchRef.current) {
+        loupeSwatchRef.current.style.backgroundColor = hex;
+      }
+      if (loupeHexRef.current) {
+        loupeHexRef.current.textContent = hex;
+      }
     }
 
-    if (badgeRef.current) {
-      const badgeEstW = 118;
-      const badgeEstH = 28;
-      const placeBelow = rect.y < badgeEstH + 12;
-      const badgeTop = placeBelow
-        ? Math.min(bottom + 8, vh - badgeEstH - 8)
-        : rect.y - badgeEstH - 8;
-      const badgeLeft = Math.min(Math.max(rect.x, 8), Math.max(8, vw - badgeEstW - 8));
-      badgeRef.current.style.transform = `translate3d(${badgeLeft}px, ${badgeTop}px, 0)`;
+    if (loupeCoordRef.current) {
+      loupeCoordRef.current.textContent = `${px}, ${py}`;
     }
+
+    // Smart corner placement so the loupe never clips off-screen or blocks the cursor
+    const boxW = 128;
+    const boxH = 166;
+    const offset = 20;
+    const left =
+      clientX + offset + boxW > vw - 10
+        ? Math.max(10, clientX - offset - boxW)
+        : clientX + offset;
+    const top =
+      clientY + offset + boxH > vh - 10
+        ? Math.max(10, clientY - offset - boxH)
+        : clientY + offset;
+
+    loupeBox.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+    loupeBox.style.opacity = "1";
   }, []);
+
+  const findWindowAtPoint = useCallback((x: number, y: number): WindowRect | null => {
+    const wins = captureRef.current?.windows;
+    if (!wins || wins.length === 0) return null;
+    for (const w of wins) {
+      if (x >= w.x && x <= w.x + w.width && y >= w.y && y <= w.y + w.height) {
+        return w;
+      }
+    }
+    return null;
+  }, []);
+
+  const submitSelection = useCallback(
+    async (finalRect: SelectionRect, forceOpenEditor: boolean) => {
+      const activeCapture = captureRef.current;
+      if (!activeCapture || isSubmittingRef.current) return;
+
+      isSubmittingRef.current = true;
+      hideLoupe();
+      const selectionPayload = {
+        x: finalRect.x,
+        y: finalRect.y,
+        width: finalRect.width,
+        height: finalRect.height,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        devicePixelRatio:
+          window.devicePixelRatio || activeCapture.scaleFactor || 1,
+        forceOpenEditor,
+      };
+
+      try {
+        if (activeCapture.mode === "scroll") {
+          await beginScrollingCapture(selectionPayload);
+        } else {
+          await cropImage(selectionPayload);
+        }
+        clearOverlayState();
+      } catch (err) {
+        console.error("[klippr] selection submit failed:", err);
+        isSubmittingRef.current = false;
+        hideSelectionDom();
+      }
+    },
+    [clearOverlayState, hideLoupe, hideSelectionDom],
+  );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        void handleCancel();
+        return;
+      }
+
+      if (event.code === "Space") {
+        event.preventDefault();
+        if (dragStartRef.current) {
+          // Hold Space while dragging -> reposition the active selection box!
+          spaceHeldRef.current = true;
+        } else if (!event.repeat) {
+          // Tap Space before dragging -> toggle Smart Window Snap mode!
+          const hasWindows = (captureRef.current?.windows?.length ?? 0) > 0;
+          if (!hasWindows) return;
+
+          const nextSnap = !windowSnapRef.current;
+          windowSnapRef.current = nextSnap;
+          setWindowSnapActive(nextSnap);
+
+          if (nextSnap) {
+            hideCrosshair();
+            hideLoupe();
+            const pt = lastPointerRef.current;
+            const hit = pt
+              ? findWindowAtPoint(pt.x, pt.y)
+              : captureRef.current?.windows?.[0] ?? null;
+            snappedWindowRef.current = hit;
+            if (hit) {
+              paintSelectionDom(hit, hit.appName || hit.title);
+            }
+          } else {
+            snappedWindowRef.current = null;
+            hideSelectionDom();
+            if (lastPointerRef.current) {
+              updateLoupe(lastPointerRef.current.x, lastPointerRef.current.y);
+            }
+          }
+        }
+        return;
+      }
+
+      // Press C while hovering to copy exact HEX color from the pixel loupe!
+      if (
+        (event.key === "c" || event.key === "C") &&
+        !dragStartRef.current &&
+        !isSubmittingRef.current
+      ) {
+        event.preventDefault();
+        const hex = currentHexRef.current;
+        isSubmittingRef.current = true;
+        hideLoupe();
+        void copyTextToClipboard(hex)
+          .then(() => {
+            setCopiedHexBanner(hex);
+            window.setTimeout(() => {
+              clearOverlayState();
+              void cancelCapture().catch(() => {});
+            }, 520);
+          })
+          .catch(() => {
+            isSubmittingRef.current = false;
+          });
+        return;
+      }
+
+      // Press L to toggle the pixel magnifier loupe visibility.
+      if ((event.key === "l" || event.key === "L") && !event.repeat) {
+        loupeEnabledRef.current = !loupeEnabledRef.current;
+        if (!loupeEnabledRef.current) {
+          hideLoupe();
+        } else if (lastPointerRef.current) {
+          updateLoupe(lastPointerRef.current.x, lastPointerRef.current.y);
+        }
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Space") {
+        spaceHeldRef.current = false;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [
+    clearOverlayState,
+    findWindowAtPoint,
+    handleCancel,
+    hideCrosshair,
+    hideLoupe,
+    hideSelectionDom,
+    paintSelectionDom,
+    updateLoupe,
+  ]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || isSubmittingRef.current || !captureRef.current) {
       return;
     }
+
+    // In Smart Window Snap mode, one click captures the highlighted window cleanly.
+    if (windowSnapRef.current && snappedWindowRef.current) {
+      void submitSelection(snappedWindowRef.current, event.altKey);
+      return;
+    }
+
     event.currentTarget.setPointerCapture(event.pointerId);
     const start: Point = { x: event.clientX, y: event.clientY };
     dragStartRef.current = start;
+    lastPointerRef.current = start;
+    currentRectRef.current = { x: start.x, y: start.y, width: 0, height: 0 };
     hideCrosshair();
   };
 
@@ -291,10 +629,26 @@ export const OverlayApp: React.FC = () => {
     if (isSubmittingRef.current) return;
     const x = event.clientX;
     const y = event.clientY;
+    const prev = lastPointerRef.current;
+    lastPointerRef.current = { x, y };
+
+    // Window Snap hover highlighting
+    if (windowSnapRef.current && !dragStartRef.current) {
+      const hit = findWindowAtPoint(x, y);
+      if (hit !== snappedWindowRef.current) {
+        snappedWindowRef.current = hit;
+        if (hit) {
+          paintSelectionDom(hit, hit.appName || hit.title);
+        } else {
+          hideSelectionDom();
+        }
+      }
+      return;
+    }
 
     const dragStart = dragStartRef.current;
     if (!dragStart) {
-      // GPU-composited hairline crosshair tracking — zero React re-render, zero layout reflow.
+      // GPU-composited hairline crosshair tracking — zero React re-render.
       if (hLineRef.current) {
         hLineRef.current.style.transform = `translate3d(0, ${y}px, 0)`;
         hLineRef.current.style.opacity = "1";
@@ -303,13 +657,44 @@ export const OverlayApp: React.FC = () => {
         vLineRef.current.style.transform = `translate3d(${x}px, 0, 0)`;
         vLineRef.current.style.opacity = "1";
       }
+      updateLoupe(x, y);
+      return;
+    }
+
+    // Hold Space while dragging to smoothly reposition the entire selection box!
+    if (spaceHeldRef.current && prev && currentRectRef.current) {
+      const dx = x - prev.x;
+      const dy = y - prev.y;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cur = currentRectRef.current;
+      const nextX = Math.min(Math.max(0, cur.x + dx), Math.max(0, vw - cur.width));
+      const nextY = Math.min(Math.max(0, cur.y + dy), Math.max(0, vh - cur.height));
+      const shiftedX = nextX - cur.x;
+      const shiftedY = nextY - cur.y;
+
+      dragStartRef.current = {
+        x: dragStart.x + shiftedX,
+        y: dragStart.y + shiftedY,
+      };
+      const nextRect: SelectionRect = {
+        x: nextX,
+        y: nextY,
+        width: cur.width,
+        height: cur.height,
+      };
+      currentRectRef.current = nextRect;
+      paintSelectionDom(nextRect);
+      hideLoupe();
       return;
     }
 
     const rect = computeRect(dragStart, { x, y }, event.shiftKey);
+    currentRectRef.current = rect;
     if (rect.width > 1 || rect.height > 1) {
       paintSelectionDom(rect);
     }
+    updateLoupe(x, y);
   };
 
   const handlePointerUp = async (event: React.PointerEvent<HTMLDivElement>) => {
@@ -321,12 +706,17 @@ export const OverlayApp: React.FC = () => {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
 
-    const finalRect = computeRect(
-      dragStart,
-      { x: event.clientX, y: event.clientY },
-      event.shiftKey,
-    );
+    const finalRect =
+      spaceHeldRef.current && currentRectRef.current
+        ? currentRectRef.current
+        : computeRect(
+            dragStart,
+            { x: event.clientX, y: event.clientY },
+            event.shiftKey,
+          );
     dragStartRef.current = null;
+    currentRectRef.current = null;
+    spaceHeldRef.current = false;
 
     if (
       finalRect.width < MIN_SELECTION_PX ||
@@ -336,31 +726,7 @@ export const OverlayApp: React.FC = () => {
       return;
     }
 
-    isSubmittingRef.current = true;
-    const selectionPayload = {
-      x: finalRect.x,
-      y: finalRect.y,
-      width: finalRect.width,
-      height: finalRect.height,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      devicePixelRatio:
-        window.devicePixelRatio || activeCapture.scaleFactor || 1,
-      forceOpenEditor: event.altKey,
-    };
-
-    try {
-      if (activeCapture.mode === "scroll") {
-        await beginScrollingCapture(selectionPayload);
-      } else {
-        await cropImage(selectionPayload);
-      }
-      clearOverlayState();
-    } catch (err) {
-      console.error("[klippr] selection submit failed:", err);
-      isSubmittingRef.current = false;
-      hideSelectionDom();
-    }
+    await submitSelection(finalRect, event.altKey);
   };
 
   const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -368,18 +734,27 @@ export const OverlayApp: React.FC = () => {
     void handleCancel();
   };
 
+  const isScrollMode = capture?.mode === "scroll";
+  const hasSnappableWindows = (capture?.windows?.length ?? 0) > 0;
+
   return (
     <div
-      className="fixed inset-0 h-screen w-screen cursor-crosshair overflow-hidden select-none"
+      className={`fixed inset-0 h-screen w-screen overflow-hidden select-none ${
+        windowSnapActive ? "cursor-pointer" : "cursor-crosshair"
+      }`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => void handlePointerUp(e)}
-      onPointerLeave={hideCrosshair}
+      onPointerLeave={() => {
+        hideCrosshair();
+        hideLoupe();
+      }}
       onContextMenu={handleContextMenu}
     >
       {/* Frozen desktop screenshot pinned on its own GPU texture layer */}
       {imageUrl && (
         <img
+          ref={imgElRef}
           src={imageUrl}
           alt=""
           draggable={false}
@@ -398,7 +773,7 @@ export const OverlayApp: React.FC = () => {
       <div
         ref={idleVeilRef}
         style={{ display: isImageLoaded && capture ? "block" : "none" }}
-        className="pointer-events-none fixed inset-0 bg-black/25"
+        className="pointer-events-none fixed inset-0 bg-black/26"
       />
 
       {/* Zero-lag GPU-composited precision crosshair guides */}
@@ -409,7 +784,7 @@ export const OverlayApp: React.FC = () => {
           willChange: "transform",
           transform: "translate3d(0, -10px, 0)",
         }}
-        className="pointer-events-none fixed left-0 top-0 right-0 h-px bg-white/45"
+        className="pointer-events-none fixed left-0 right-0 top-0 h-px bg-sky-300/55"
       />
       <div
         ref={vLineRef}
@@ -418,37 +793,65 @@ export const OverlayApp: React.FC = () => {
           willChange: "transform",
           transform: "translate3d(-10px, 0, 0)",
         }}
-        className="pointer-events-none fixed bottom-0 left-0 top-0 w-px bg-white/45"
+        className="pointer-events-none fixed bottom-0 left-0 top-0 w-px bg-sky-300/55"
       />
 
-      {/* Subtle instruction pill before dragging */}
+      {/* Signature Branded Klippr Instruction Pill */}
       <div
         ref={hintPillRef}
-        style={{ display: isImageLoaded && capture ? "block" : "none" }}
-        className="pointer-events-none fixed left-1/2 top-5 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-950/85 px-3.5 py-1.5 text-xs font-medium text-zinc-200 shadow-lg backdrop-blur-md"
+        style={{ display: isImageLoaded && capture ? "flex" : "none" }}
+        className="pointer-events-none fixed left-1/2 top-5 z-20 -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-[#0c101a]/88 px-3.5 py-1.5 text-xs font-medium text-zinc-200 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-xl"
       >
-        {capture?.mode === "scroll" ? (
-          <>
-            <span className="font-semibold text-emerald-400">Scrolling Capture</span>{" "}
-            &middot; Drag to select scrollable region &middot;{" "}
-            <span className="text-zinc-400">Esc to cancel</span>
-          </>
+        <KlipprReticleIcon className="h-3.5 w-3.5 shrink-0 text-white" />
+        {windowSnapActive ? (
+          <span>
+            <span className="font-semibold text-sky-400">Window Snap</span>{" "}
+            &middot; Click a window to capture &middot;{" "}
+            <span className="text-zinc-400">Space for freeform &middot; Esc</span>
+          </span>
+        ) : isScrollMode ? (
+          <span>
+            <span className="font-semibold text-emerald-400">
+              Scrolling Capture
+            </span>{" "}
+            &middot; Drag scrollable region &middot;{" "}
+            {hasSnappableWindows && (
+              <>
+                <span className="text-sky-300">Space</span> snap window &middot;{" "}
+              </>
+            )}
+            <span className="text-zinc-400">Esc</span>
+          </span>
         ) : instantCopyMode ? (
-          <>
-            Drag to copy immediately &middot; Hold{" "}
-            <span className="text-sky-400">Option/Alt</span> to open editor
-            &middot; <span className="text-zinc-400">Esc to cancel</span>
-          </>
+          <span>
+            Drag to copy &middot; <span className="text-sky-400">Space</span>{" "}
+            {hasSnappableWindows ? "snap / move" : "move"} &middot;{" "}
+            <span className="text-sky-400">C</span> color &middot;{" "}
+            <span className="text-sky-400">Alt</span> editor
+          </span>
         ) : (
-          <>
-            Drag to select area &middot; Hold{" "}
-            <span className="text-sky-400">Shift</span> for square &middot;{" "}
-            <span className="text-zinc-400">Esc to cancel</span>
-          </>
+          <span>
+            Drag to clip &middot; <span className="text-sky-400">Space</span>{" "}
+            {hasSnappableWindows ? "window snap / move" : "reposition"} &middot;{" "}
+            <span className="text-sky-400">Shift</span> square &middot;{" "}
+            <span className="text-sky-400">C</span> copy HEX &middot;{" "}
+            <span className="text-zinc-400">Esc</span>
+          </span>
         )}
       </div>
 
-      {/* Active selection cutout, 4-quadrant GPU dimmed backdrop & live W x H badge */}
+      {/* Copied HEX Confirmation Banner */}
+      {copiedHexBanner && (
+        <div className="pointer-events-none fixed left-1/2 top-1/2 z-40 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2.5 rounded-xl border border-white/20 bg-[#0c101a]/95 px-4 py-2.5 text-sm font-semibold text-white shadow-2xl backdrop-blur-xl">
+          <span
+            className="h-4 w-4 rounded-full border border-white/40"
+            style={{ backgroundColor: copiedHexBanner }}
+          />
+          <span>Copied {copiedHexBanner}</span>
+        </div>
+      )}
+
+      {/* Active selection cutout, 4-quadrant GPU dimmed backdrop & Klippr Viewfinder Frame */}
       <div
         ref={selGroupRef}
         style={{ display: "none" }}
@@ -456,44 +859,98 @@ export const OverlayApp: React.FC = () => {
       >
         <div
           ref={maskTopRef}
-          className="fixed left-0 right-0 top-0 bg-black/48"
+          className="fixed left-0 right-0 top-0 bg-black/50"
         />
         <div
           ref={maskBottomRef}
           style={{ willChange: "transform" }}
-          className="fixed left-0 right-0 top-0 bg-black/48"
+          className="fixed left-0 right-0 top-0 bg-black/50"
         />
         <div
           ref={maskLeftRef}
           style={{ willChange: "transform" }}
-          className="fixed left-0 top-0 bg-black/48"
+          className="fixed left-0 top-0 bg-black/50"
         />
         <div
           ref={maskRightRef}
           style={{ willChange: "transform" }}
-          className="fixed left-0 top-0 bg-black/48"
+          className="fixed left-0 top-0 bg-black/50"
         />
 
+        {/* Signature Klippr Viewfinder Selection Border */}
         <div
           ref={selBorderRef}
           style={{ willChange: "transform" }}
-          className={`fixed left-0 top-0 border shadow-[0_0_0_1px_rgba(0,0,0,0.65)] ${
-            capture?.mode === "scroll" ? "border-emerald-400" : "border-sky-400"
+          className={`fixed left-0 top-0 border ${
+            isScrollMode
+              ? "border-emerald-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.6),0_0_24px_rgba(52,211,153,0.18)]"
+              : "border-sky-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.6),0_0_24px_rgba(56,189,248,0.18)]"
           }`}
         >
-          <span className="absolute -left-0.5 -top-0.5 h-2.5 w-2.5 border-l-2 border-t-2 border-white" />
-          <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 border-r-2 border-t-2 border-white" />
-          <span className="absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 border-b-2 border-l-2 border-white" />
-          <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 border-b-2 border-r-2 border-white" />
+          {/* Rounded Klippr Viewfinder Corner Brackets */}
+          <span className="absolute -left-[2px] -top-[2px] h-3.5 w-3.5 rounded-tl-[4px] border-l-[2.5px] border-t-[2.5px] border-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]" />
+          <span className="absolute -right-[2px] -top-[2px] h-3.5 w-3.5 rounded-tr-[4px] border-r-[2.5px] border-t-[2.5px] border-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]" />
+          <span className="absolute -bottom-[2px] -left-[2px] h-3.5 w-3.5 rounded-bl-[4px] border-b-[2.5px] border-l-[2.5px] border-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]" />
+          <span className="absolute -bottom-[2px] -right-[2px] h-3.5 w-3.5 rounded-br-[4px] border-b-[2.5px] border-r-[2.5px] border-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]" />
         </div>
 
+        {/* Live Dimensions + Window Snap Label Badge */}
         <div
           ref={badgeRef}
           style={{ willChange: "transform" }}
-          className="fixed left-0 top-0 z-20 flex items-center gap-1.5 rounded-md border border-white/15 bg-zinc-950/90 px-2.5 py-1 text-xs font-medium tracking-tight text-zinc-100 shadow-lg backdrop-blur-md tabular-nums"
+          className="fixed left-0 top-0 z-20 flex items-center gap-2 rounded-lg border border-white/15 bg-[#0c101a]/92 px-2.5 py-1 text-xs font-semibold tracking-tight text-zinc-100 shadow-xl backdrop-blur-md tabular-nums"
         >
+          <span
+            ref={badgeWindowRef}
+            style={{ display: "none" }}
+            className="max-w-[140px] truncate border-r border-white/15 pr-2 text-[11px] font-medium text-sky-300"
+          />
           <span ref={badgeTextRef}>0 &times; 0</span>
-          <span className="text-[10px] text-zinc-400">px</span>
+          <span className="text-[10px] font-normal text-zinc-400">px</span>
+        </div>
+      </div>
+
+      {/* Zero-lag Pixel Magnifier Loupe + Live HEX Eyedropper */}
+      <div
+        ref={loupeBoxRef}
+        style={{
+          opacity: 0,
+          willChange: "transform",
+          transform: "translate3d(-300px, -300px, 0)",
+        }}
+        className="pointer-events-none fixed left-0 top-0 z-30 w-[128px] overflow-hidden rounded-xl border border-white/20 bg-[#0c101a]/94 p-2 shadow-[0_14px_38px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+      >
+        <div className="overflow-hidden rounded-lg border border-white/15 bg-black">
+          <canvas
+            ref={loupeCanvasRef}
+            width={LOUPE_GRID * LOUPE_CELL}
+            height={LOUPE_GRID * LOUPE_CELL}
+            className="block h-[110px] w-[110px]"
+          />
+        </div>
+        <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] tabular-nums">
+          <div className="flex items-center gap-1.5">
+            <span
+              ref={loupeSwatchRef}
+              className="h-2.5 w-2.5 rounded-full border border-white/35"
+              style={{ backgroundColor: "#38BDF8" }}
+            />
+            <span
+              ref={loupeHexRef}
+              className="font-mono font-semibold text-zinc-100"
+            >
+              #38BDF8
+            </span>
+          </div>
+          <span className="rounded bg-white/10 px-1 py-0.5 text-[9px] font-medium text-sky-300">
+            C
+          </span>
+        </div>
+        <div
+          ref={loupeCoordRef}
+          className="mt-0.5 text-[9px] font-mono text-zinc-400 tabular-nums"
+        >
+          0, 0
         </div>
       </div>
     </div>

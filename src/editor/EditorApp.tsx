@@ -3,10 +3,19 @@ import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import {
+  IconCaptureArea,
+  IconCaptureFull,
+  IconCaptureScroll,
+  KlipprLogoMark,
+} from "../components/KlipprIcons";
+import {
   closeEditor,
   copyHistoryItem,
+  copyTextToClipboard,
   copyToClipboard,
+  createPinWindow,
   deleteHistoryItem,
+  extractTextFromImage,
   getAppVersion,
   getEditorImageBlobUrl,
   getEditorState,
@@ -17,6 +26,10 @@ import {
   openSaveFolder,
   overwriteHistoryItem,
   promptUpdateDialog,
+  revealHistoryItem,
+  triggerAreaCapture,
+  triggerFullscreenCapture,
+  triggerScrollCapture,
   updateSettings,
 } from "../lib/ipc";
 import {
@@ -26,7 +39,10 @@ import {
 import { useHistory } from "../hooks/useHistory";
 import {
   COLOR_SWATCHES,
+  DEFAULT_BEAUTIFY,
   type Annotation,
+  type BeautifyConfig,
+  type CropRect,
   type ToolType,
 } from "../types/annotations";
 import {
@@ -40,6 +56,7 @@ import {
 } from "../types/capture";
 import {
   DEFAULT_SETTINGS,
+  formatShortcutForDisplay,
   isValidThemeMode,
   isValidToolType,
   type AppSettings,
@@ -50,8 +67,12 @@ import {
 } from "./AnnotationCanvas";
 import { HistorySidebar } from "./HistorySidebar";
 import { SettingsModal } from "./SettingsModal";
+import { StatusBar } from "./StatusBar";
+import { StyleBar, type CropAspectRatio } from "./StyleBar";
 import { Toast, type ToastMessage } from "./Toast";
 import { Toolbar } from "./Toolbar";
+
+const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const base64 = dataUrl.split(",")[1] ?? dataUrl;
@@ -78,11 +99,47 @@ function buildDefaultFilename(): string {
   return `Klippr-${stamp}.png`;
 }
 
+function makeAspectCropRect(
+  imgW: number,
+  imgH: number,
+  aspect: CropAspectRatio,
+): CropRect {
+  const inset = 0.06;
+  const maxW = Math.max(24, Math.round(imgW * (1 - inset * 2)));
+  const maxH = Math.max(24, Math.round(imgH * (1 - inset * 2)));
+
+  if (aspect === "free") {
+    return {
+      x: Math.round((imgW - maxW) / 2),
+      y: Math.round((imgH - maxH) / 2),
+      width: maxW,
+      height: maxH,
+    };
+  }
+
+  const ratio =
+    aspect === "16:9" ? 16 / 9 : aspect === "4:3" ? 4 / 3 : 1;
+
+  let w = maxW;
+  let h = Math.round(w / ratio);
+  if (h > maxH) {
+    h = maxH;
+    w = Math.round(h * ratio);
+  }
+
+  return {
+    x: Math.max(0, Math.round((imgW - w) / 2)),
+    y: Math.max(0, Math.round((imgH - h) / 2)),
+    width: Math.max(24, Math.min(imgW, w)),
+    height: Math.max(24, Math.min(imgH, h)),
+  };
+}
+
 export const EditorApp: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState<string>("0.2.0");
+  const [appVersion, setAppVersion] = useState<string>("0.3.0");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
     null,
   );
@@ -94,10 +151,20 @@ export const EditorApp: React.FC = () => {
   const [color, setColor] = useState<string>(COLOR_SWATCHES[0].value);
   const [strokeWidth, setStrokeWidth] = useState<number>(4);
   const [textSize, setTextSize] = useState<number>(20);
+  const [textBadge, setTextBadge] = useState<boolean>(false);
   const [rectHighlight, setRectHighlight] = useState<boolean>(false);
+  const [nextStepNumber, setNextStepNumber] = useState<number>(1);
+  const [beautify, setBeautify] = useState<BeautifyConfig>(DEFAULT_BEAUTIFY);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const [effectiveZoomPercent, setEffectiveZoomPercent] = useState<number>(100);
+  const [cropRect, setCropRect] = useState<CropRect | null>(null);
+  const [cropAspect, setCropAspect] = useState<CropAspectRatio>("free");
+  const [wasCropped, setWasCropped] = useState<boolean>(false);
+
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isEditingText, setIsEditingText] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [isRunningOcr, setIsRunningOcr] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const {
@@ -111,11 +178,16 @@ export const EditorApp: React.FC = () => {
   } = useHistory<Annotation[]>([]);
 
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  const prevToolBeforeCropRef = useRef<ToolType>("arrow");
   const canvasRef = useRef<AnnotationCanvasHandle | null>(null);
   const blobUrlRef = useRef<string | null>(null);
   const activeCaptureIdRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const closeAfterCopyTimerRef = useRef<number | null>(null);
+
+  const isMac =
+    typeof navigator !== "undefined" &&
+    navigator.platform.toUpperCase().includes("MAC");
 
   // Apply Light / Dark / System theme to document root dynamically.
   useEffect(() => {
@@ -145,7 +217,7 @@ export const EditorApp: React.FC = () => {
       toastTimerRef.current = window.setTimeout(() => {
         setToast(null);
         toastTimerRef.current = null;
-      }, 2000);
+      }, 2200);
     },
     [],
   );
@@ -168,20 +240,31 @@ export const EditorApp: React.FC = () => {
   }, []);
 
   const patchSettings = useCallback(
-    (patch: Partial<AppSettings>) => {
-      const next: AppSettings = { ...settingsRef.current, ...patch };
+    async (patch: Partial<AppSettings>): Promise<string | null> => {
+      const prev = settingsRef.current;
+      const next: AppSettings = { ...prev, ...patch };
       settingsRef.current = next;
       setSettings(next);
-      void updateSettings(next).catch((err) => {
-        console.error("[klippr] update_settings failed:", err);
-      });
+      try {
+        const persisted = await updateSettings(next);
+        settingsRef.current = persisted;
+        setSettings(persisted);
+        return null;
+      } catch (err) {
+        // Revert optimistic update if backend rejected (e.g. OS hotkey conflict).
+        settingsRef.current = prev;
+        setSettings(prev);
+        const msg = typeof err === "string" ? err : String(err);
+        showToast(msg, "error");
+        return msg;
+      }
     },
-    [],
+    [showToast],
   );
 
   const refreshHistory = useCallback(async () => {
     try {
-      const items = await listHistory(40);
+      const items = await listHistory(60);
       setHistoryItems(items);
     } catch (err) {
       console.error("[klippr] list_history failed:", err);
@@ -196,6 +279,11 @@ export const EditorApp: React.FC = () => {
       activeCaptureIdRef.current = meta.captureId;
       setMetadata(meta);
       setSelectedId(null);
+      setNextStepNumber(1);
+      setZoom(null);
+      setCropRect(null);
+      setWasCropped(false);
+      setBeautify((prev) => ({ ...prev, enabled: false }));
       resetHistory([]);
       applyToolSettings(settingsRef.current);
 
@@ -261,19 +349,17 @@ export const EditorApp: React.FC = () => {
     const unlisteners: Array<() => void> = [];
 
     const init = async () => {
-      const version = await getAppVersion().catch(() => "0.2.0");
+      const version = await getAppVersion().catch(() => "0.3.0");
       if (mounted) {
         setAppVersion(version);
       }
 
-      // Load persisted settings first so initial tool & sidebar state match user preference.
       const loaded = await getSettings().catch(() => null);
       if (mounted && loaded) {
         settingsRef.current = loaded;
         setSettings(loaded);
         applyToolSettings(loaded);
         if (loaded.checkUpdatesOnLaunch) {
-          // Run silent background update check shortly after launch.
           window.setTimeout(() => {
             if (mounted) {
               void runUpdateCheck(false);
@@ -353,26 +439,142 @@ export const EditorApp: React.FC = () => {
 
   const handleSelectTool = useCallback(
     (tool: ToolType) => {
+      if (tool === "crop") {
+        if (!baseImage) return;
+        if (activeTool !== "crop") {
+          prevToolBeforeCropRef.current = activeTool;
+        }
+        setSelectedId(null);
+        setCropAspect("free");
+        setCropRect(
+          makeAspectCropRect(
+            baseImage.naturalWidth || baseImage.width,
+            baseImage.naturalHeight || baseImage.height,
+            "free",
+          ),
+        );
+        setActiveTool("crop");
+        return;
+      }
+
+      setCropRect(null);
       setActiveTool(tool);
       if (tool !== "select") {
         setSelectedId(null);
       }
-      if (settingsRef.current.rememberLastTool) {
-        patchSettings({ lastTool: tool });
+      if (settingsRef.current.rememberLastTool && isValidToolType(tool)) {
+        void patchSettings({ lastTool: tool });
       }
     },
-    [patchSettings],
+    [activeTool, baseImage, patchSettings],
   );
+
+  const handleSelectCropAspect = useCallback(
+    (aspect: CropAspectRatio) => {
+      setCropAspect(aspect);
+      if (!baseImage) return;
+      setCropRect(
+        makeAspectCropRect(
+          baseImage.naturalWidth || baseImage.width,
+          baseImage.naturalHeight || baseImage.height,
+          aspect,
+        ),
+      );
+    },
+    [baseImage],
+  );
+
+  const handleCancelCrop = useCallback(() => {
+    setCropRect(null);
+    setActiveTool(prevToolBeforeCropRef.current || "arrow");
+  }, []);
+
+  const handleApplyCrop = useCallback(() => {
+    if (!baseImage || !metadata || !cropRect) return;
+    const cx = Math.max(0, Math.round(cropRect.x));
+    const cy = Math.max(0, Math.round(cropRect.y));
+    const cw = Math.max(16, Math.round(cropRect.width));
+    const ch = Math.max(16, Math.round(cropRect.height));
+
+    const offscreen = document.createElement("canvas");
+    offscreen.width = cw;
+    offscreen.height = ch;
+    const ctx = offscreen.getContext("2d");
+    if (!ctx) return;
+
+    ctx.drawImage(baseImage, cx, cy, cw, ch, 0, 0, cw, ch);
+    const croppedDataUrl = offscreen.toDataURL("image/png");
+
+    const nextImg = new window.Image();
+    nextImg.onload = () => {
+      setBaseImage(nextImg);
+      const dpr = Math.max(1, metadata.scaleFactor);
+      setMetadata({
+        ...metadata,
+        physicalWidth: cw,
+        physicalHeight: ch,
+        logicalWidth: cw / dpr,
+        logicalHeight: ch / dpr,
+      });
+
+      // Shift existing annotations cleanly so they stay aligned to the cropped content.
+      setAnnotations((prev) =>
+        prev.map((ann) => {
+          if (ann.type === "arrow") {
+            const [x1, y1, x2, y2] = ann.points;
+            return {
+              ...ann,
+              points: [x1 - cx, y1 - cy, x2 - cx, y2 - cy],
+            };
+          }
+          if (ann.type === "pen" || ann.type === "highlighter") {
+            return {
+              ...ann,
+              points: ann.points.map((v, i) => v - (i % 2 === 0 ? cx : cy)),
+            };
+          }
+          return {
+            ...ann,
+            x: ann.x - cx,
+            y: ann.y - cy,
+          };
+        }),
+      );
+
+      setWasCropped(true);
+      setCropRect(null);
+      setZoom(null);
+      setActiveTool(prevToolBeforeCropRef.current || "arrow");
+      showToast(`Cropped to ${cw} × ${ch} px`);
+    };
+    nextImg.src = croppedDataUrl;
+  }, [baseImage, cropRect, metadata, setAnnotations, showToast]);
 
   const handleToggleRectHighlight = useCallback(() => {
     setRectHighlight((prev) => {
       const next = !prev;
       if (settingsRef.current.rememberLastTool) {
-        patchSettings({ lastRectHighlight: next });
+        void patchSettings({ lastRectHighlight: next });
       }
       return next;
     });
   }, [patchSettings]);
+
+  const handleToggleTextBadge = useCallback(() => {
+    setTextBadge((prev) => {
+      const next = !prev;
+      if (selectedId) {
+        setAnnotations((items) =>
+          items.map((item) =>
+            item.id === selectedId && item.type === "text"
+              ? { ...item, badge: next }
+              : item,
+          ),
+        );
+      }
+      return next;
+    });
+  }, [selectedId, setAnnotations]);
 
   const handleAddAnnotation = useCallback(
     (annotation: Annotation) => {
@@ -407,7 +609,7 @@ export const EditorApp: React.FC = () => {
     (nextLogicalSize: number) => {
       setTextSize(nextLogicalSize);
       if (settingsRef.current.rememberLastTool) {
-        patchSettings({ lastTextSize: nextLogicalSize });
+        void patchSettings({ lastTextSize: nextLogicalSize });
       }
       if (!selectedId || !metadata) return;
       const dpr = Math.max(1, metadata.scaleFactor);
@@ -427,13 +629,17 @@ export const EditorApp: React.FC = () => {
     (nextColor: string) => {
       setColor(nextColor);
       if (settingsRef.current.rememberLastTool) {
-        patchSettings({ lastColor: nextColor });
+        void patchSettings({ lastColor: nextColor });
       }
       if (!selectedId) return;
       setAnnotations((prev) =>
         prev.map((item) => {
           if (item.id !== selectedId) return item;
-          if (item.type === "arrow") {
+          if (
+            item.type === "arrow" ||
+            item.type === "pen" ||
+            item.type === "highlighter"
+          ) {
             return { ...item, stroke: nextColor };
           }
           if (item.type === "rect") {
@@ -444,7 +650,7 @@ export const EditorApp: React.FC = () => {
               fill: hasFill ? `${nextColor}26` : "transparent",
             };
           }
-          if (item.type === "text") {
+          if (item.type === "text" || item.type === "step") {
             return { ...item, fill: nextColor };
           }
           return item;
@@ -458,7 +664,7 @@ export const EditorApp: React.FC = () => {
     (nextWidth: number) => {
       setStrokeWidth(nextWidth);
       if (settingsRef.current.rememberLastTool) {
-        patchSettings({ lastStrokeWidth: nextWidth });
+        void patchSettings({ lastStrokeWidth: nextWidth });
       }
       if (!selectedId || !metadata) return;
       const dpr = Math.max(1, metadata.scaleFactor);
@@ -466,13 +672,20 @@ export const EditorApp: React.FC = () => {
       setAnnotations((prev) =>
         prev.map((item) => {
           if (item.id !== selectedId) return item;
-          if (item.type === "arrow" || item.type === "rect") {
+          if (
+            item.type === "arrow" ||
+            item.type === "rect" ||
+            item.type === "pen"
+          ) {
             return { ...item, strokeWidth: scaled };
+          }
+          if (item.type === "highlighter") {
+            return { ...item, strokeWidth: Math.round(scaled * 3.8) };
           }
           if (item.type === "blur") {
             return {
               ...item,
-              pixelSize: Math.round((8 + nextWidth * 1.5) * dpr),
+              pixelSize: Math.round((10 + nextWidth * 2) * dpr),
             };
           }
           return item;
@@ -482,6 +695,32 @@ export const EditorApp: React.FC = () => {
     [metadata, patchSettings, selectedId, setAnnotations],
   );
 
+  // Zoom controls
+  const handleZoomIn = useCallback(() => {
+    setZoom((current) => {
+      const base = current ?? effectiveZoomPercent / 100;
+      const next = ZOOM_STEPS.find((z) => z > base + 0.05);
+      return next ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+    });
+  }, [effectiveZoomPercent]);
+
+  const handleZoomOut = useCallback(() => {
+    setZoom((current) => {
+      const base = current ?? effectiveZoomPercent / 100;
+      const reversed = [...ZOOM_STEPS].reverse();
+      const next = reversed.find((z) => z < base - 0.05);
+      return next ?? ZOOM_STEPS[0];
+    });
+  }, [effectiveZoomPercent]);
+
+  const handleWheelZoom = useCallback(
+    (deltaY: number) => {
+      if (deltaY < 0) handleZoomIn();
+      else if (deltaY > 0) handleZoomOut();
+    },
+    [handleZoomIn, handleZoomOut],
+  );
+
   const handleClose = useCallback(async () => {
     if (closeAfterCopyTimerRef.current !== null) {
       window.clearTimeout(closeAfterCopyTimerRef.current);
@@ -489,6 +728,7 @@ export const EditorApp: React.FC = () => {
     }
     setIsSettingsOpen(false);
     setSelectedId(null);
+    setCropRect(null);
     resetHistory([]);
     activeCaptureIdRef.current = null;
     if (blobUrlRef.current) {
@@ -514,9 +754,8 @@ export const EditorApp: React.FC = () => {
       }
       await copyToClipboard(dataUrl, metadata?.scaleFactor);
 
-      // Keep the auto-saved file in sync when user annotated/redacted it.
       if (
-        annotations.length > 0 &&
+        (annotations.length > 0 || beautify.enabled || wasCropped) &&
         metadata?.filename &&
         settingsRef.current.autoSave
       ) {
@@ -541,11 +780,13 @@ export const EditorApp: React.FC = () => {
     }
   }, [
     annotations.length,
+    beautify.enabled,
     handleClose,
     isExporting,
     metadata?.filename,
     metadata?.scaleFactor,
     showToast,
+    wasCropped,
   ]);
 
   const handleSave = useCallback(async () => {
@@ -578,6 +819,80 @@ export const EditorApp: React.FC = () => {
     }
   }, [isExporting, metadata?.filename, showToast]);
 
+  const handleRunOcr = useCallback(async () => {
+    if (!canvasRef.current || isRunningOcr) return;
+    setIsRunningOcr(true);
+    try {
+      const dataUrl = canvasRef.current.exportBaseForOcrDataUrl();
+      if (!dataUrl) {
+        showToast("Nothing to scan", "error");
+        return;
+      }
+      const extracted = await extractTextFromImage(dataUrl);
+      const trimmed = extracted.trim();
+      if (!trimmed) {
+        showToast("No readable text found", "error");
+        return;
+      }
+      await copyTextToClipboard(trimmed);
+      const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+      showToast(
+        lines === 1
+          ? "Copied recognized text"
+          : `Copied ${lines} lines of text`,
+      );
+    } catch (err) {
+      console.error("[klippr] OCR failed:", err);
+      showToast(typeof err === "string" ? err : "OCR failed", "error");
+    } finally {
+      setIsRunningOcr(false);
+    }
+  }, [isRunningOcr, showToast]);
+
+  const handlePin = useCallback(async () => {
+    if (!canvasRef.current || !metadata || isExporting) return;
+    canvasRef.current.commitPendingText();
+    setIsExporting(true);
+    try {
+      const dataUrl = canvasRef.current.exportPngDataUrl();
+      if (!dataUrl) return;
+      const extraPad = beautify.enabled ? beautify.padding * 2 : 0;
+      await createPinWindow({
+        pngBase64: dataUrl,
+        logicalWidth: metadata.logicalWidth + extraPad,
+        logicalHeight: metadata.logicalHeight + extraPad,
+        scaleFactor: metadata.scaleFactor,
+      });
+      showToast("Pinned floating on screen");
+    } catch (err) {
+      console.error("[klippr] create_pin_window failed:", err);
+      showToast("Failed to pin screenshot", "error");
+    } finally {
+      setIsExporting(false);
+    }
+  }, [beautify.enabled, beautify.padding, isExporting, metadata, showToast]);
+
+  const handleTriggerAreaCapture = useCallback(() => {
+    void triggerAreaCapture().catch((err) => {
+      console.error("[klippr] trigger_area_capture failed:", err);
+      showToast(typeof err === "string" ? err : "Capture failed", "error");
+    });
+  }, [showToast]);
+
+  const handleTriggerScrollCapture = useCallback(() => {
+    void triggerScrollCapture().catch((err) => {
+      console.error("[klippr] trigger_scroll_capture failed:", err);
+      showToast(typeof err === "string" ? err : "Scroll capture failed", "error");
+    });
+  }, [showToast]);
+
+  const handleTriggerFullscreenCapture = useCallback(() => {
+    void triggerFullscreenCapture().catch((err) => {
+      console.error("[klippr] trigger_fullscreen_capture failed:", err);
+      showToast(typeof err === "string" ? err : "Fullscreen capture failed", "error");
+    });
+  }, [showToast]);
+
   const handleSelectHistoryItem = useCallback(
     async (filename: string) => {
       try {
@@ -600,6 +915,16 @@ export const EditorApp: React.FC = () => {
         console.error("[klippr] copy_history_item failed:", err);
         showToast("Failed to copy screenshot", "error");
       }
+    },
+    [showToast],
+  );
+
+  const handleRevealHistoryItem = useCallback(
+    (filename: string) => {
+      void revealHistoryItem(filename).catch((err) => {
+        console.error("[klippr] reveal_history_item failed:", err);
+        showToast("Failed to reveal file", "error");
+      });
     },
     [showToast],
   );
@@ -653,9 +978,40 @@ export const EditorApp: React.FC = () => {
         return;
       }
 
+      if (activeTool === "crop") {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          handleCancelCrop();
+          return;
+        }
+        if (event.key === "Enter") {
+          event.preventDefault();
+          handleApplyCrop();
+          return;
+        }
+      }
+
       if (event.key === "Escape") {
         event.preventDefault();
         void handleClose();
+        return;
+      }
+
+      if (isMod && (event.key === "=" || event.key === "+")) {
+        event.preventDefault();
+        handleZoomIn();
+        return;
+      }
+
+      if (isMod && event.key === "-") {
+        event.preventDefault();
+        handleZoomOut();
+        return;
+      }
+
+      if (isMod && event.key === "0") {
+        event.preventDefault();
+        setZoom((z) => (z === null ? 1 : null));
         return;
       }
 
@@ -687,6 +1043,12 @@ export const EditorApp: React.FC = () => {
         return;
       }
 
+      if (isMod && key === "p") {
+        event.preventDefault();
+        void handlePin();
+        return;
+      }
+
       if (event.key === "Enter" && selectedId) {
         const selected = annotations.find((a) => a.id === selectedId);
         if (selected?.type === "text") {
@@ -709,20 +1071,37 @@ export const EditorApp: React.FC = () => {
         if (key === "v" || key === "1") handleSelectTool("select");
         else if (key === "a" || key === "2") handleSelectTool("arrow");
         else if (key === "r" || key === "3") handleSelectTool("rect");
-        else if (key === "t" || key === "4") handleSelectTool("text");
-        else if (key === "b" || key === "5") handleSelectTool("blur");
+        else if (key === "p" || key === "4") handleSelectTool("pen");
+        else if (key === "h" || key === "5") handleSelectTool("highlighter");
+        else if (key === "n" || key === "6") handleSelectTool("step");
+        else if (key === "t" || key === "7") handleSelectTool("text");
+        else if (key === "b" || key === "8") handleSelectTool("blur");
+        else if (key === "c" || key === "9") handleSelectTool("crop");
+        else if (key === "g" && baseImage) {
+          setBeautify((prev) => ({ ...prev, enabled: !prev.enabled }));
+        } else if (key === "o" && baseImage) {
+          void handleRunOcr();
+        }
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    activeTool,
     annotations,
+    baseImage,
+    handleApplyCrop,
+    handleCancelCrop,
     handleClose,
     handleCopy,
     handleDeleteSelected,
+    handlePin,
+    handleRunOcr,
     handleSave,
     handleSelectTool,
+    handleZoomIn,
+    handleZoomOut,
     isEditingText,
     isSettingsOpen,
     redo,
@@ -733,51 +1112,54 @@ export const EditorApp: React.FC = () => {
   const selectedAnnotation =
     annotations.find((item) => item.id === selectedId) ?? null;
 
-  // Keep toolbar text size indicator synced when user selects or corner-resizes a text node.
   const activeLogicalTextSize =
     selectedAnnotation?.type === "text" && metadata
       ? Math.round(selectedAnnotation.fontSize / Math.max(1, metadata.scaleFactor))
       : textSize;
 
-  const dimensionsLabel = metadata
-    ? `${metadata.physicalWidth} × ${metadata.physicalHeight} px`
-    : null;
+  const activeColor =
+    selectedAnnotation?.type === "text" || selectedAnnotation?.type === "step"
+      ? selectedAnnotation.fill
+      : selectedAnnotation && "stroke" in selectedAnnotation
+        ? selectedAnnotation.stroke
+        : color;
+
+  const activeTextBadge =
+    selectedAnnotation?.type === "text" ? !!selectedAnnotation.badge : textBadge;
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#0f1117] dark:text-zinc-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#090c13] dark:text-zinc-100">
       <Toolbar
         showSidebar={settings.showSidebar}
         onToggleSidebar={() =>
-          patchSettings({ showSidebar: !settings.showSidebar })
+          void patchSettings({ showSidebar: !settings.showSidebar })
         }
         activeTool={activeTool}
-        selectedAnnotationType={selectedAnnotation?.type ?? null}
         onSelectTool={handleSelectTool}
-        color={
-          selectedAnnotation?.type === "text"
-            ? selectedAnnotation.fill
-            : color
+        beautifyEnabled={beautify.enabled}
+        onToggleBeautify={() =>
+          setBeautify((prev) => ({ ...prev, enabled: !prev.enabled }))
         }
-        onSelectColor={handleSelectColor}
-        strokeWidth={strokeWidth}
-        onSelectStrokeWidth={handleSelectStrokeWidth}
-        textSize={activeLogicalTextSize}
-        onSelectTextSize={handleSelectTextSize}
-        rectHighlight={rectHighlight}
-        onToggleRectHighlight={handleToggleRectHighlight}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={undo}
         onRedo={redo}
         hasSelection={selectedId !== null}
         onDeleteSelected={handleDeleteSelected}
+        onRunOcr={() => void handleRunOcr()}
+        isRunningOcr={isRunningOcr}
+        onPin={() => void handlePin()}
         onCopy={() => void handleCopy()}
         onSave={() => void handleSave()}
+        onTriggerAreaCapture={handleTriggerAreaCapture}
+        onTriggerScrollCapture={handleTriggerScrollCapture}
+        onTriggerFullscreenCapture={handleTriggerFullscreenCapture}
+        areaShortcut={settings.areaShortcut}
+        scrollShortcut={settings.scrollShortcut}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onClose={() => void handleClose()}
         isExporting={isExporting}
         hasImage={baseImage !== null}
-        dimensionsLabel={dimensionsLabel}
       />
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -787,9 +1169,11 @@ export const EditorApp: React.FC = () => {
             activeFilename={metadata?.filename ?? null}
             onSelectItem={(filename) => void handleSelectHistoryItem(filename)}
             onCopyItem={(filename) => void handleCopyHistoryItem(filename)}
+            onRevealItem={handleRevealHistoryItem}
             onDeleteItem={(filename) => void handleDeleteHistoryItem(filename)}
+            onNewCapture={handleTriggerAreaCapture}
             onOpenFolder={handleOpenFolder}
-            onCloseOverlay={() => patchSettings({ showSidebar: false })}
+            onCloseOverlay={() => void patchSettings({ showSidebar: false })}
           />
         )}
 
@@ -799,10 +1183,20 @@ export const EditorApp: React.FC = () => {
             baseImage={baseImage}
             scaleFactor={metadata.scaleFactor}
             activeTool={activeTool}
-            color={color}
+            color={activeColor}
             strokeWidth={strokeWidth}
-            textSize={textSize}
+            textSize={activeLogicalTextSize}
+            textBadge={activeTextBadge}
             rectHighlight={rectHighlight}
+            nextStepNumber={nextStepNumber}
+            onStepPlaced={() => setNextStepNumber((n) => n + 1)}
+            beautify={beautify}
+            zoom={zoom}
+            onEffectiveZoomChange={setEffectiveZoomPercent}
+            onWheelZoom={handleWheelZoom}
+            cropRect={cropRect}
+            cropAspect={cropAspect}
+            onCropRectChange={setCropRect}
             annotations={annotations}
             selectedId={selectedId}
             onSelectId={setSelectedId}
@@ -812,17 +1206,124 @@ export const EditorApp: React.FC = () => {
             onEditingTextChange={setIsEditingText}
           />
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-slate-500 dark:text-zinc-500">
-            <p className="text-sm font-medium text-slate-700 dark:text-zinc-400">
-              No screenshot open
-            </p>
-            <p className="text-xs text-slate-500 dark:text-zinc-500">
-              Press Cmd/Ctrl+Shift+2 to capture or pick a recent image from the
-              left
-            </p>
+          /* Signature Branded Klippr Empty State with One-Click Capture Launchers */
+          <div
+            className="flex flex-1 flex-col items-center justify-center p-6 select-none"
+            style={{
+              backgroundImage:
+                "radial-gradient(var(--canvas-dot) 1px, transparent 0)",
+              backgroundSize: "20px 20px",
+            }}
+          >
+            <div className="flex max-w-md flex-col items-center text-center">
+              <div className="relative mb-4">
+                <div className="absolute -inset-4 rounded-full bg-sky-500/18 blur-xl dark:bg-sky-400/15" />
+                <KlipprLogoMark className="relative h-14 w-14 drop-shadow-lg" />
+              </div>
+
+              <h1 className="text-base font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
+                Capture something sharp
+              </h1>
+              <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+                Start a fresh capture below or pick a recent screenshot from the
+                sidebar.
+              </p>
+
+              <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={handleTriggerAreaCapture}
+                  className="klippr-press group flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3.5 text-center shadow-xs hover:border-sky-400/60 hover:bg-sky-500/5 dark:border-white/10 dark:bg-[#131826]/90 dark:hover:border-sky-400/50 dark:hover:bg-sky-500/10"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 group-hover:bg-sky-500/15 group-hover:text-sky-600 dark:bg-white/6 dark:text-zinc-200 dark:group-hover:text-sky-300">
+                    <IconCaptureArea className="h-5 w-5" />
+                  </span>
+                  <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                    Area Capture
+                  </span>
+                  <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-white/8 dark:text-zinc-400">
+                    {formatShortcutForDisplay(settings.areaShortcut, isMac)}
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTriggerScrollCapture}
+                  className="klippr-press group flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3.5 text-center shadow-xs hover:border-sky-400/60 hover:bg-sky-500/5 dark:border-white/10 dark:bg-[#131826]/90 dark:hover:border-sky-400/50 dark:hover:bg-sky-500/10"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 group-hover:bg-sky-500/15 group-hover:text-sky-600 dark:bg-white/6 dark:text-zinc-200 dark:group-hover:text-sky-300">
+                    <IconCaptureScroll className="h-5 w-5" />
+                  </span>
+                  <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                    Scrolling Snip
+                  </span>
+                  <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-white/8 dark:text-zinc-400">
+                    {formatShortcutForDisplay(settings.scrollShortcut, isMac)}
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTriggerFullscreenCapture}
+                  className="klippr-press group flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-3.5 text-center shadow-xs hover:border-sky-400/60 hover:bg-sky-500/5 dark:border-white/10 dark:bg-[#131826]/90 dark:hover:border-sky-400/50 dark:hover:bg-sky-500/10"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-700 group-hover:bg-sky-500/15 group-hover:text-sky-600 dark:bg-white/6 dark:text-zinc-200 dark:group-hover:text-sky-300">
+                    <IconCaptureFull className="h-5 w-5" />
+                  </span>
+                  <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                    Fullscreen
+                  </span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-white/8 dark:text-zinc-400">
+                    Instant
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
+
+        {/* Contextual Floating Style / Crop / Beautify Pill */}
+        <StyleBar
+          hasImage={baseImage !== null}
+          activeTool={activeTool}
+          selectedAnnotationType={selectedAnnotation?.type ?? null}
+          color={activeColor}
+          onSelectColor={handleSelectColor}
+          strokeWidth={strokeWidth}
+          onSelectStrokeWidth={handleSelectStrokeWidth}
+          textSize={activeLogicalTextSize}
+          onSelectTextSize={handleSelectTextSize}
+          textBadge={activeTextBadge}
+          onToggleTextBadge={handleToggleTextBadge}
+          rectHighlight={rectHighlight}
+          onToggleRectHighlight={handleToggleRectHighlight}
+          nextStepNumber={nextStepNumber}
+          onResetStepNumber={() => setNextStepNumber(1)}
+          beautify={beautify}
+          onChangeBeautify={(patch) =>
+            setBeautify((prev) => ({ ...prev, ...patch }))
+          }
+          cropRect={cropRect}
+          cropAspect={cropAspect}
+          onSelectCropAspect={handleSelectCropAspect}
+          onApplyCrop={handleApplyCrop}
+          onCancelCrop={handleCancelCrop}
+        />
       </div>
+
+      <StatusBar
+        physicalWidth={metadata?.physicalWidth ?? null}
+        physicalHeight={metadata?.physicalHeight ?? null}
+        scaleFactor={metadata?.scaleFactor ?? 1}
+        activeTool={activeTool}
+        beautifyEnabled={beautify.enabled}
+        zoom={zoom}
+        effectiveZoomPercent={effectiveZoomPercent}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onZoomResetFit={() => setZoom(null)}
+        onZoomActual={() => setZoom(1)}
+      />
 
       <SettingsModal
         isOpen={isSettingsOpen}
@@ -837,7 +1338,7 @@ export const EditorApp: React.FC = () => {
             showToast("Failed to open download URL", "error");
           });
         }}
-        onUpdate={patchSettings}
+        onUpdate={(patch) => patchSettings(patch)}
         onOpenFolder={handleOpenFolder}
         onClose={() => setIsSettingsOpen(false)}
       />
