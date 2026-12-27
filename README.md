@@ -1,56 +1,75 @@
 # Klippr
 
-A fast, lightweight, open-source cross-platform screenshot and annotation tool for **macOS** and **Windows**, built with **Tauri 2.0**, **Rust**, **React**, and **Konva.js**.
+A fast, lightweight, open-source cross-platform screenshot and annotation studio for **macOS** and **Windows**, built with **Tauri 2.0**, **Rust**, **React**, and **Konva.js**.
 
-Inspired by Shottr, Klippr lives silently in your menu bar / system tray, triggers instantaneously via a global shortcut, preserves native Retina / 4K High-DPI sharpness, and compiles down to a tiny native binary.
+Klippr lives silently in your menu bar / system tray, triggers instantaneously via customizable global shortcuts, preserves native Retina / 4K High-DPI sharpness, and compiles down to a tiny ~2 MB native binary.
 
 ---
 
 ## Features
 
-- **Silent Tray & Menu Bar App:** Launches straight into the macOS menu bar (hidden from the Dock when idle) or Windows system tray, with optional **Launch at Login**, **Light / Dark / System** themes, and built-in GitHub Releases update checking.
-- **Instant Area, Fullscreen & Scrolling Capture:** Freezes the active display natively (Apple ScreenCaptureKit on macOS 14+ and `xcap` on Windows/legacy macOS). **Scrolling Capture (`Cmd+Option+2` / `Ctrl+Alt+2`)** stitches tall webpages, threads, and documents in real time while automatically handling sticky headers, sticky footers, and scrollbars.
-- **Zero-Lag High-DPI Selection Overlay:** GPU-composited 120 FPS crosshair guides, dimmed outer backdrop, Shift-to-square lock, Option/Alt override to open editor, and a live physical `W × H` pixel badge mapped accurately across Retina and fractional Windows DPI displays.
-- **Responsive Light & Dark Annotation Editor:**
-  - **Select & Move (`V`):** Move, resize, recolor, or delete existing annotations; drag arrow endpoints directly.
-  - **Arrow (`A`):** Crisp directional arrows with color and stroke width presets.
-  - **Rectangle / Highlight (`R`):** Sharp outline boxes with an optional translucent highlight fill toggle.
-  - **Direct Transparent Text (`T`):** Click anywhere to type directly on the screenshot with a transparent background, pick `S / M / L / XL` size presets, click existing text to edit, or drag the 4 corner handles to resize freely.
-  - **Blur / Pixelate (`B`):** Deterministic mosaic redaction for obscuring emails, API keys, tokens, and sensitive UI regions.
-  - **Scrollable Tall Canvas & History:** Tall scrolling screenshots scroll smoothly inside the editor, with full Undo/Redo (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`) and remembered tool defaults.
-- **Auto-Save Folder & History Sidebar:** Automatically saves captures into `~/Pictures/Klippr` (customizable) and displays recent thumbnails on the left side of the editor for one-click re-opening, copying, or deletion.
-- **Configurable Clipboard Workflow (`Cmd/Ctrl + ,`):**
-  - **Close Editor After Copying (`Cmd/Ctrl+C`):** Flattens PNG to clipboard via `arboard` and automatically closes the editor out of your way.
-  - **Copy at 1× Logical Resolution (Retina):** Optional Lanczos3 downscale on copy so Retina screenshots paste at standard proportions in Slack, Notion, and Teams.
-  - **Instant Copy Mode (Skip Editor):** Copies captures straight to the clipboard without opening the editor (hold `Option/Alt` while releasing to open the editor for a specific capture).
-  - **Save as PNG (`Cmd/Ctrl+S`):** Opens a native OS save dialog for exporting anywhere on disk.
+- **Signature Klippr Identity & Unified Icons:** Cohesive obsidian + cyan optical viewfinder identity across the app icon, menu bar template icon, favicon, custom duotone toolbar icon set, branded empty state, and themed Light / Dark / System surfaces.
+- **Instant Area, Fullscreen, Window Snap & Scrolling Capture:** Freezes the active display natively (Apple ScreenCaptureKit on macOS 14+ and `xcap` on Windows/legacy macOS). **Scrolling Capture (`Cmd+Option+2` / `Ctrl+Alt+2`)** stitches tall webpages, threads, and documents in real time while automatically handling sticky headers, footers, and scrollbars.
+- **Zero-Lag 120 FPS Viewfinder Overlay:**
+  - GPU-composited crosshair guides and rounded Klippr viewfinder corner brackets.
+  - **Smart Window Snap:** Tap `Space` before dragging to snap cleanly to any visible application window with one click.
+  - **Reposition Mid-Drag:** Hold `Space` while dragging a selection to glide it into exact position without restarting.
+  - **Pixel Magnifier Loupe & HEX Eyedropper:** Live 11×11 zoomed pixel grid showing exact coordinates and `#RRGGBB` color; press `C` to copy the HEX color directly to your clipboard (press `L` to toggle the loupe).
+- **Two-Tier Breathing Annotation Editor:**
+  - **Select & Move (`V`):** Move, resize, recolor, or delete annotations; drag arrow endpoints directly.
+  - **Arrow (`A`):** Crisp directional arrows with `Shift` 45° angle snapping.
+  - **Rectangle / Highlight (`R`):** Viewfinder-inspired outline frames with optional translucent highlight fill.
+  - **Freehand Pen (`P`) & Highlighter (`H`):** Smooth rounded freehand sketching plus translucent text/code highlighting.
+  - **Numbered Step Counters (`N`):** Click to stamp crisp auto-incrementing `1`, `2`, `3`… badges for tutorials, docs, and bug reports.
+  - **Direct Transparent Text (`T`):** Type directly on the canvas with `S / M / L / XL` presets, optional high-contrast **Pill** badge background, click-to-edit, and 4-corner resizing.
+  - **Mosaic Blur (`B`):** Deterministic mosaic redaction (`Fine` / `Med` / `Coarse` / `Heavy`) for obscuring API keys, emails, and secrets.
+  - **Post-Capture Crop (`C`):** Trim captures right inside the editor with `Free`, `16:9`, `4:3`, and `1:1` aspect presets.
+  - **Beautify Backdrops (`G`):** Wrap screenshots in curated gradients, rounded corners, and soft drop shadows with one click.
+  - **Interactive Zoom & Status Bar:** Smooth `Fit` / `100%` / `⌘+` / `⌘-` / `⌘0` / `⌘+Wheel` zoom and live DPI dimensions.
+- **Offline On-Device OCR (`O`):** Extract text straight from any screenshot to your clipboard using native Apple Vision (`VNRecognizeTextRequest`) on macOS or built-in WinRT OCR on Windows — 100% offline with zero binary bloat.
+- **Floating Pin Windows (`Cmd/Ctrl+P`):** Pin any annotated screenshot floating always-on-top over your workspace with smooth dragging, opacity cycling (`100% / 72% / 42%`), and quick copy.
+- **Date-Grouped History Sidebar & Customizable Settings (`Cmd/Ctrl+,`):**
+  - Auto-saves captures to `~/Pictures/Klippr` grouped under **Today / Yesterday / Earlier** with one-click Copy, Reveal in Finder/Explorer, and Delete.
+  - **Custom Global Shortcuts** recorder, **Launch at Login**, **1× Retina Copy**, **Close on Copy**, **Instant Copy (Skip Editor)**, and automatic GitHub Releases update alerts.
 
 ---
 
 ## Keyboard Shortcuts
 
-### Global & Overlay
+### Global & Capture Overlay
 | Action | macOS | Windows |
 | --- | --- | --- |
-| Capture Area | `Cmd + Shift + 2` | `Ctrl + Shift + 2` |
-| Capture Scrolling Snip | `Cmd + Option + 2` | `Ctrl + Alt + 2` |
+| Capture Area *(customizable)* | `Cmd + Shift + 2` | `Ctrl + Shift + 2` |
+| Capture Scrolling Snip *(customizable)* | `Cmd + Option + 2` | `Ctrl + Alt + 2` |
+| Smart Window Snap | Tap `Space` before dragging | Tap `Space` before dragging |
+| Reposition Selection Mid-Drag | Hold `Space` while dragging | Hold `Space` while dragging |
 | Lock Square Selection | Hold `Shift` while dragging | Hold `Shift` while dragging |
+| Copy Pixel HEX Color | `C` | `C` |
+| Toggle Pixel Magnifier Loupe | `L` | `L` |
 | Override Instant-Copy to Open Editor | Hold `Option` on release | Hold `Alt` on release |
 | Cancel Capture | `Esc` or Right-Click | `Esc` or Right-Click |
 
 ### Annotation Editor
 | Action | macOS | Windows |
 | --- | --- | --- |
-| Select / Move Tool | `V` or `1` | `V` or `1` |
-| Arrow Tool | `A` or `2` | `A` or `2` |
-| Rectangle / Highlight Tool | `R` or `3` | `R` or `3` |
-| Text Tool | `T` or `4` | `T` or `4` |
-| Blur / Pixelate Tool | `B` or `5` | `B` or `5` |
-| Undo | `Cmd + Z` | `Ctrl + Z` |
-| Redo | `Cmd + Shift + Z` | `Ctrl + Shift + Z` / `Ctrl + Y` |
+| Select / Move | `V` or `1` | `V` or `1` |
+| Arrow *(hold `Shift` for 45° snap)* | `A` or `2` | `A` or `2` |
+| Rectangle / Highlight | `R` or `3` | `R` or `3` |
+| Freehand Pen | `P` or `4` | `P` or `4` |
+| Highlighter Marker | `H` or `5` | `H` or `5` |
+| Step Counter (`1, 2, 3…`) | `N` or `6` | `N` or `6` |
+| Inline Text | `T` or `7` | `T` or `7` |
+| Mosaic Blur / Redact | `B` or `8` | `B` or `8` |
+| Post-Capture Crop | `C` or `9` | `C` or `9` |
+| Toggle Beautify Backdrop | `G` | `G` |
+| Extract Text (On-Device OCR) | `O` | `O` |
+| Pin Floating on Screen | `Cmd + P` | `Ctrl + P` |
+| Zoom In / Out / Fit-100% | `Cmd +` / `Cmd -` / `Cmd 0` | `Ctrl +` / `Ctrl -` / `Ctrl 0` |
+| Undo / Redo | `Cmd + Z` / `Cmd + Shift + Z` | `Ctrl + Z` / `Ctrl + Shift + Z` |
 | Delete Selected Annotation | `Delete` / `Backspace` | `Delete` / `Backspace` |
 | Copy Flattened PNG to Clipboard | `Cmd + C` | `Ctrl + C` |
 | Save Flattened PNG to Disk | `Cmd + S` | `Ctrl + S` |
+| Open Settings | `Cmd + ,` | `Ctrl + ,` |
 | Close Editor (return to tray) | `Esc` | `Esc` |
 
 ---
@@ -61,18 +80,22 @@ Inspired by Shottr, Klippr lives silently in your menu bar / system tray, trigge
 macOS requires explicit permission for apps to capture the screen:
 1. Open **System Settings → Privacy & Security → Screen & System Audio Recording**.
 2. Enable **Klippr** (or your terminal app when running `npm run tauri dev`).
-3. Quit and reopen Klippr if prompted by macOS.
+3. Quit and reopen Klippr completely.
 
-### 2. Bypassing Gatekeeper for Unsigned Open-Source Builds
-Open-source GitHub Release builds of Klippr are currently unsigned (no paid Apple Developer notarization certificate). When opening a downloaded `.dmg` for the first time, macOS Gatekeeper may report that the app is damaged or from an unidentified developer.
+### 2. Updating Unsigned Open-Source Builds on macOS
+Because GitHub Release builds of Klippr are currently unsigned (ad-hoc signed without a paid Apple Developer ID certificate), macOS TCC ties Screen Recording permission to the exact binary hash of each version.
 
+When replacing `Klippr.app` with a newer release, **toggling the switch off/on is not enough**:
+1. In **System Settings → Privacy & Security → Screen & System Audio Recording**, select **Klippr** and click **`−` (minus)** to remove the old entry *(or run `tccutil reset ScreenCapture io.github.laurinscheuber.klippr` in Terminal)*.
+2. Click **`+` (plus)** and re-add `/Applications/Klippr.app`.
+3. Quit and reopen Klippr.
+
+### 3. Bypassing Gatekeeper on First Launch
 After dragging `Klippr.app` into `/Applications`, strip the quarantine attribute once from Terminal:
 
 ```bash
 xattr -cr /Applications/Klippr.app
 ```
-
-You can then launch Klippr normally.
 
 ---
 
@@ -104,14 +127,14 @@ npm run tauri build
 
 ## Releasing
 
-Tagging and pushing a version tag (`v*`, e.g. `v0.1.0`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which automatically builds and publishes:
+Tagging and pushing a version tag (`v*`, e.g. `v0.3.0`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which automatically builds and publishes:
 - macOS Apple Silicon (`.dmg`, `aarch64-apple-darwin`)
 - macOS Intel (`.dmg`, `x86_64-apple-darwin`)
 - Windows (`.exe` NSIS & `.msi` WiX installers)
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 ---

@@ -779,16 +779,17 @@
         <div class="pill">
           <span class="pill-dot"></span>
           <span>Open-Source &middot; Native Rust + Tauri 2.0 &middot;</span>
-          <span id="version-badge">v0.2.0</span>
+          <span id="version-badge">v0.3.0</span>
         </div>
 
         <h1>Capture, annotate, and copy in one second.</h1>
 
         <p class="hero-sub">
-          Klippr is a tiny (~2 MB), silent screenshot and annotation app for
+          Klippr is a tiny (~2 MB), silent screenshot and annotation studio for
           <strong>macOS</strong> and <strong>Windows</strong>. Instant Retina capture,
-          <strong>scrolling snips</strong>, crisp arrows &amp; text, mosaic blur, Light &amp;
-          Dark mode, and auto-saved history — zero bloat, 100% free.
+          <strong>scrolling snips</strong>, <strong>window snap &amp; HEX loupe</strong>,
+          <strong>Beautify backdrops</strong>, <strong>offline OCR</strong>,
+          <strong>floating pins</strong>, and step counters — zero bloat, 100% free.
         </p>
 
         <div class="cta-group">
@@ -826,19 +827,40 @@
         <!-- Visual App Preview -->
         <div class="preview-wrap" aria-label="Klippr Editor Preview">
           <div class="mock-toolbar">
-            <div class="mock-dots" aria-hidden="true">
-              <span style="background: #ef4444"></span>
-              <span style="background: #f59e0b"></span>
-              <span style="background: #10b981"></span>
+            <div style="display: flex; align-items: center; gap: 10px" aria-hidden="true">
+              <div class="mock-dots">
+                <span style="background: #ef4444"></span>
+                <span style="background: #f59e0b"></span>
+                <span style="background: #10b981"></span>
+              </div>
+              <img src="./favicon.svg" alt="" style="width: 20px; height: 20px; border-radius: 5px" />
             </div>
             <div class="mock-tools" aria-hidden="true">
-              <div class="mock-tool">↖</div>
-              <div class="mock-tool active">↗</div>
-              <div class="mock-tool">□</div>
-              <div class="mock-tool">T</div>
-              <div class="mock-tool">💧</div>
+              <div class="mock-tool" title="Select">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M4.5 3.5L15.8 9.2L10.7 10.9L8.9 16L4.5 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="mock-tool active" title="Arrow">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M4.5 15.5L15.2 4.8M8.5 4.5H15.5V11.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4.5" cy="15.5" r="1.7" fill="#38bdf8"/></svg>
+              </div>
+              <div class="mock-tool" title="Frame">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><rect x="3.5" y="4.5" width="13" height="11" rx="2.5" stroke="currentColor" stroke-width="1.8"/></svg>
+              </div>
+              <div class="mock-tool" title="Step Counter">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="6.7" stroke="currentColor" stroke-width="1.75"/><path d="M8.8 7.8L10.3 6.5V13.5M8.8 13.5H11.8" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="mock-tool" title="Text">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M4.2 5.2H14.2M9.2 5.2V15.4M7 15.4H11.4" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/></svg>
+              </div>
+              <div class="mock-tool" title="Mosaic Blur">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><rect x="3.5" y="3.5" width="3.8" height="3.8" rx="0.8" fill="currentColor"/><rect x="8.1" y="3.5" width="3.8" height="3.8" rx="0.8" fill="#38bdf8"/><rect x="12.7" y="3.5" width="3.8" height="3.8" rx="0.8" fill="currentColor" fill-opacity="0.7"/><rect x="3.5" y="8.1" width="3.8" height="3.8" rx="0.8" fill="#38bdf8"/><rect x="8.1" y="8.1" width="3.8" height="3.8" rx="0.8" fill="currentColor"/><rect x="12.7" y="8.1" width="3.8" height="3.8" rx="0.8" fill="#38bdf8"/><rect x="3.5" y="12.7" width="3.8" height="3.8" rx="0.8" fill="currentColor" fill-opacity="0.7"/><rect x="8.1" y="12.7" width="3.8" height="3.8" rx="0.8" fill="#38bdf8"/><rect x="12.7" y="12.7" width="3.8" height="3.8" rx="0.8" fill="currentColor"/></svg>
+              </div>
+              <div class="mock-tool" title="Crop">
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M6.2 3.2V13.8H16.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.2 6.2H13.8V16.8" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
             </div>
             <div class="mock-actions" aria-hidden="true">
+              <span class="mock-btn mock-btn-save" style="font-size: 11px; padding: 5px 8px">OCR</span>
+              <span class="mock-btn mock-btn-save" style="font-size: 11px; padding: 5px 8px">Pin</span>
               <span class="mock-btn mock-btn-copy">Copy</span>
               <span class="mock-btn mock-btn-save">Save</span>
             </div>
@@ -846,7 +868,7 @@
 
           <div class="mock-body">
             <div class="mock-sidebar" aria-hidden="true">
-              <div class="mock-sidebar-title">Recent &middot; 3</div>
+              <div class="mock-sidebar-title">Today &middot; 3</div>
               <div class="mock-thumb active">
                 <div class="mock-thumb-img"></div>
                 <div class="mock-thumb-meta"><span>16:42</span><span>214 KB</span></div>
@@ -862,40 +884,71 @@
             </div>
 
             <div class="mock-stage">
-              <div class="mock-shot">
-                <div style="font-size: 13px; font-weight: 600; color: #f8fafc; margin-bottom: 14px">
-                  Production API Settings
-                </div>
-                <div class="shot-row">
-                  <span class="shot-key">Endpoint</span>
-                  <span class="shot-val">https://api.example.com/v2</span>
-                </div>
-                <div class="shot-row">
-                  <span class="shot-key">Secret Token</span>
-                  <span class="mosaic-redaction" title="Redacted with Klippr Blur"></span>
-                </div>
-                <div class="shot-row">
-                  <span class="shot-key">Region</span>
-                  <span class="shot-val">eu-central-1 (Zurich)</span>
-                </div>
+              <div
+                style="
+                  width: 100%;
+                  max-width: 520px;
+                  padding: 20px;
+                  border-radius: 16px;
+                  background: linear-gradient(135deg, #0f172a 0%, #0369a1 52%, #38bdf8 100%);
+                  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45);
+                "
+              >
+                <div class="mock-shot" style="max-width: none; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55)">
+                  <div style="font-size: 13px; font-weight: 600; color: #f8fafc; margin-bottom: 14px">
+                    Production API Settings
+                  </div>
+                  <div class="shot-row">
+                    <span class="shot-key">Endpoint</span>
+                    <span class="shot-val">https://api.example.com/v2</span>
+                  </div>
+                  <div class="shot-row">
+                    <span class="shot-key">Secret Token</span>
+                    <span class="mosaic-redaction" title="Redacted with Klippr Mosaic Blur"></span>
+                  </div>
+                  <div class="shot-row">
+                    <span class="shot-key">Region</span>
+                    <span class="shot-val">eu-central-1 (Zurich)</span>
+                  </div>
 
-                <div class="anno-rect"></div>
-                <div class="anno-label">Check this URL!</div>
-                <svg class="anno-arrow" viewBox="0 0 60 44" fill="none" aria-hidden="true">
-                  <path
-                    d="M52 6 C34 8, 22 18, 10 34"
-                    stroke="#38bdf8"
-                    stroke-width="3.2"
-                    stroke-linecap="round"
-                  />
-                  <path
-                    d="M8 22 L9 36 L22 33"
-                    stroke="#38bdf8"
-                    stroke-width="3.2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
+                  <div class="anno-rect"></div>
+                  <div
+                    style="
+                      position: absolute;
+                      left: 6px;
+                      top: 40px;
+                      width: 24px;
+                      height: 24px;
+                      border-radius: 999px;
+                      background: #ef4444;
+                      border: 2px solid #ffffff;
+                      color: #ffffff;
+                      font-size: 12px;
+                      font-weight: 800;
+                      display: grid;
+                      place-items: center;
+                      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+                    "
+                  >
+                    1
+                  </div>
+                  <div class="anno-label">Check this URL!</div>
+                  <svg class="anno-arrow" viewBox="0 0 60 44" fill="none" aria-hidden="true">
+                    <path
+                      d="M52 6 C34 8, 22 18, 10 34"
+                      stroke="#38bdf8"
+                      stroke-width="3.2"
+                      stroke-linecap="round"
+                    />
+                    <path
+                      d="M8 22 L9 36 L22 33"
+                      stroke="#38bdf8"
+                      stroke-width="3.2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </div>
               </div>
             </div>
           </div>
@@ -907,7 +960,7 @@
         <div class="section-head">
           <h2>Everything you need, nothing in your way</h2>
           <p>
-            Designed for daily speed: trigger from any app, mark up in seconds, paste
+            Designed for daily speed: trigger from any app, mark up with custom tools, and paste
             immediately.
           </p>
         </div>
@@ -915,44 +968,61 @@
         <div class="grid">
           <article class="card">
             <div class="card-icon">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 5v14" />
-                <path d="m19 12-7 7-7-7" />
+              <svg width="19" height="19" viewBox="0 0 20 20" fill="none">
+                <path d="M3.5 7V4.8C3.5 4.08 4.08 3.5 4.8 3.5H7M16.5 7V4.8C16.5 4.08 15.92 3.5 15.2 3.5H13M3.5 13V15.2C3.5 15.92 4.08 16.5 4.8 16.5H7M16.5 13V15.2C16.5 15.92 15.92 16.5 15.2 16.5H13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                <circle cx="10" cy="10" r="2.2" fill="currentColor"/>
               </svg>
             </div>
-            <h3>Scrolling Snips</h3>
+            <h3>Scrolling Snips, Window Snap &amp; HEX Loupe</h3>
             <p>
-              Press <code>Cmd+Option+2</code> / <code>Ctrl+Alt+2</code> to capture entire
-              webpages, threads, and documents. Real-time Rust stitching handles sticky
-              headers, footers, and scrollbars automatically.
+              Tap <code>Space</code> to snap cleanly to windows, hold <code>Space</code> while
+              dragging to reposition, press <code>C</code> to grab exact HEX colors from the
+              pixel magnifier, or stitch tall pages in real time.
             </p>
           </article>
 
           <article class="card">
             <div class="card-icon">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+              <svg width="19" height="19" viewBox="0 0 20 20" fill="none">
+                <circle cx="10" cy="10" r="6.75" stroke="currentColor" stroke-width="1.75"/>
+                <path d="M8.7 7.8L10.3 6.5V13.5M8.8 13.5H11.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </div>
-            <h3>Mosaic Blur &amp; Clean Markup</h3>
+            <h3>Complete Markup, Crop &amp; Mosaic Blur</h3>
             <p>
-              Draw arrows, highlight boxes, direct transparent text (<code>S/M/L/XL</code> or
-              drag corners), and irreversible mosaic redactions for sensitive data.
+              Arrows (45&deg; Shift-snap), frames, freehand pen, highlighter, auto-incrementing
+              <strong>1-2-3 step counters</strong>, pill text, <strong>post-capture crop</strong>,
+              and irreversible mosaic redactions.
             </p>
           </article>
 
           <article class="card">
             <div class="card-icon">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+              <svg width="19" height="19" viewBox="0 0 20 20" fill="none">
+                <path d="M3.5 6.8V4.8C3.5 4.08 4.08 3.5 4.8 3.5H6.8M16.5 6.8V4.8C16.5 4.08 15.92 3.5 15.2 3.5H13.2M3.5 13.2V15.2C3.5 15.92 4.08 16.5 4.8 16.5H6.8M16.5 13.2V15.2C16.5 15.92 15.92 16.5 15.2 16.5H13.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                <path d="M6.8 7.8H13.2M6.8 10.2H11.6M6.8 12.6H12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
               </svg>
             </div>
-            <h3>Clipboard-First &amp; 1&times; Retina</h3>
+            <h3>Offline On-Device OCR &amp; Floating Pins</h3>
             <p>
-              Auto-close after <code>Cmd/Ctrl+C</code>, enable <strong>1&times; Retina copy</strong>
-              for normal-sized Slack/Notion pastes, or turn on <strong>Instant Copy</strong> to
-              skip the editor completely.
+              Extract text straight from any screenshot with native Apple Vision / Windows OCR
+              (<code>O</code>) — 100% offline. Or press <code>Cmd/Ctrl+P</code> to pin any snip
+              floating above all windows with adjustable opacity.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">
+              <svg width="19" height="19" viewBox="0 0 20 20" fill="none">
+                <rect x="2.8" y="3.3" width="14.4" height="13.4" rx="3" stroke="currentColor" stroke-width="1.7"/>
+                <rect x="5.8" y="6.3" width="8.4" height="7.4" rx="1.5" fill="currentColor" fill-opacity="0.4"/>
+              </svg>
+            </div>
+            <h3>Beautify Backdrops &amp; 1&times; Retina Copy</h3>
+            <p>
+              Press <code>G</code> to wrap captures in curated gradients, rounded corners, and
+              soft shadows. Enable <strong>1&times; Retina copy</strong> for clean Slack/Notion
+              pastes or <strong>Instant Copy</strong> to skip the editor.
             </p>
           </article>
 
@@ -962,24 +1032,11 @@
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
               </svg>
             </div>
-            <h3>Auto-Saved History Sidebar</h3>
+            <h3>Date-Grouped History &amp; Zoom</h3>
             <p>
-              Captures auto-save locally to <code>~/Pictures/Klippr</code> and appear in a
-              collapsible thumbnail strip on the left for instant re-editing or copying.
-            </p>
-          </article>
-
-          <article class="card">
-            <div class="card-icon">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            </div>
-            <h3>Light, Dark &amp; Launch at Login</h3>
-            <p>
-              Matches your OS appearance with native titlebar theming, optional Launch at
-              Login, built-in update alerts, and remembered tool defaults.
+              Auto-saved captures organize into <strong>Today / Yesterday / Earlier</strong> in
+              the sidebar with one-click copy or Reveal in Finder, plus smooth canvas zoom
+              (<code>Cmd/Ctrl + / - / 0</code>).
             </p>
           </article>
 
@@ -989,10 +1046,11 @@
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
               </svg>
             </div>
-            <h3>Tiny, Private &amp; Open-Source</h3>
+            <h3>Custom Shortcuts, Themes &amp; Zero Bloat</h3>
             <p>
-              Powered by Rust + Tauri 2.0 instead of heavy Electron. 100% local, zero
-              telemetry, zero accounts, MIT licensed on GitHub.
+              Rebind global hotkeys in Settings, switch Light / Dark / System themes, toggle
+              Launch at Login — all powered by Rust + Tauri 2.0 with zero telemetry and MIT
+              open-source code.
             </p>
           </article>
         </div>
@@ -1001,7 +1059,7 @@
       <!-- First Launch Guide for Non-Techies -->
       <section id="install">
         <div class="section-head">
-          <h2>Quick First-Time Setup</h2>
+          <h2>Quick First-Time Setup &amp; Updates</h2>
           <p>
             Klippr is free and open-source (not yet signed with a paid Apple/Microsoft
             certificate), so your OS asks once on first launch.
@@ -1022,6 +1080,12 @@
                 Open <strong>Klippr</strong> and press <strong>Cmd + Shift + 2</strong>. Click
                 <strong>Open System Settings</strong> when prompted to enable Screen Recording,
                 then restart Klippr once.
+              </li>
+              <li>
+                <strong>Updating to a newer version?</strong> Because unsigned builds get a new
+                binary hash, select <strong>Klippr</strong> in <em>Screen &amp; System Audio
+                Recording</em>, click <strong>&minus;</strong> to remove the old entry, click
+                <strong>+</strong> to re-add <strong>Klippr.app</strong>, and restart Klippr.
               </li>
             </ol>
             <div class="cmd-box">
