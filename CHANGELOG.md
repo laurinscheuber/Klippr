@@ -2,6 +2,17 @@
 
 All notable changes to **Klippr** are documented in this file.
 
+## [0.4.1] - 2026-12-28
+
+### Added
+- **1-Click In-App Auto-Updater:** Integrated `tauri-plugin-updater` + `tauri-plugin-process` with cryptographic signature verification, live download progress modal (`Install & Restart`), automatic relaunch, and seamless GitHub Releases fallback.
+- **Conditional Signed CI Artifacts:** Release workflow automatically enables signed `.app.tar.gz` / `.nsis.zip` updater bundles + `latest.json` when `TAURI_SIGNING_PRIVATE_KEY` is configured in GitHub Secrets.
+
+### Fixed
+- **macOS Release CI Build:** Only export `APPLE_*` code-signing env vars when secrets are non-empty, fixing macOS `.dmg` bundling failures when Apple Developer secrets aren't configured yet.
+
+---
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

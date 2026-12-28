@@ -50,26 +50,63 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # Export signing & updater env vars ONLY when the corresponding GitHub Secrets are
+      # actually configured. Passing empty APPLE_* env vars causes tauri-bundler on macOS
+      # to fail attempting to decode an empty certificate.
+      - name: Configure optional updater & code signing
+        id: signing
+        shell: bash
+        env:
+          _TAURI_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          _TAURI_KEY_PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          _APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          _APPLE_CERT_PASS: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          _APPLE_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          _APPLE_ID: ${{ secrets.APPLE_ID }}
+          _APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          _APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$_TAURI_KEY" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY<<EOF_KLIPPR_UPDATER_KEY" >> "$GITHUB_ENV"
+            printf '%s\n' "$_TAURI_KEY" >> "$GITHUB_ENV"
+            echo "EOF_KLIPPR_UPDATER_KEY" >> "$GITHUB_ENV"
+            if [ -n "$_TAURI_KEY_PASS" ]; then
+              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$_TAURI_KEY_PASS" >> "$GITHUB_ENV"
+            fi
+            printf '{"bundle":{"createUpdaterArtifacts":true}}\n' > src-tauri/tauri.updater.conf.json
+            echo "extra_args=--config src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT"
+            echo "Signed in-app updater artifacts ENABLED (latest.json will be generated)."
+          else
+            echo "extra_args=" >> "$GITHUB_OUTPUT"
+            echo "TAURI_SIGNING_PRIVATE_KEY not set — building standard installers without latest.json."
+          fi
+
+          if [ -n "$_APPLE_CERT" ] && [ -n "$_APPLE_IDENTITY" ]; then
+            echo "APPLE_CERTIFICATE=$_APPLE_CERT" >> "$GITHUB_ENV"
+            [ -n "$_APPLE_CERT_PASS" ] && echo "APPLE_CERTIFICATE_PASSWORD=$_APPLE_CERT_PASS" >> "$GITHUB_ENV"
+            echo "APPLE_SIGNING_IDENTITY=$_APPLE_IDENTITY" >> "$GITHUB_ENV"
+            [ -n "$_APPLE_ID" ] && echo "APPLE_ID=$_APPLE_ID" >> "$GITHUB_ENV"
+            [ -n "$_APPLE_PASSWORD" ] && echo "APPLE_PASSWORD=$_APPLE_PASSWORD" >> "$GITHUB_ENV"
+            [ -n "$_APPLE_TEAM_ID" ] && echo "APPLE_TEAM_ID=$_APPLE_TEAM_ID" >> "$GITHUB_ENV"
+            echo "macOS Apple Developer signing ENABLED."
+          else
+            echo "macOS Apple Developer signing secrets not set — building unsigned macOS .dmg."
+          fi
+
       - name: Build and publish release artifacts
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional Apple Developer signing & notarization (automatically activated when GitHub Secrets are configured)
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: v__VERSION__
           releaseName: "Klippr v__VERSION__"
+          updaterJsonPreferNsis: true
           releaseBody: |
             ## Klippr v__VERSION__
 
             Fast, lightweight, open-source cross-platform screenshot & annotation studio for **macOS** and **Windows**.
 
-            See [CHANGELOG.md](https://github.com/laurinscheuber/Klippr/blob/main/CHANGELOG.md) for the full list of changes in this release.
+            See [CHANGELOG.md](https://github.com/laurinscheuber/Klippr/blob/main/CHANGELOG.md) for full release notes.
 
             ### macOS First Launch / Updating (Unsigned Builds)
             1. Move `Klippr.app` to `/Applications` and clear the Gatekeeper quarantine flag once:
@@ -80,4 +117,4 @@ jobs:
             3. **Updating from a previous unsigned version?** Select **Klippr** in *Screen & System Audio Recording*, click **−** to remove the stale entry, click **+** to re-add `/Applications/Klippr.app`, and restart Klippr.
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.signing.outputs.extra_args }}
