@@ -1,3 +1,5 @@
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { getAppVersion } from "./ipc";
 
 const GITHUB_RELEASES_API =
@@ -12,6 +14,7 @@ interface GitHubAsset {
 interface GitHubReleaseResponse {
   tag_name?: string;
   html_url?: string;
+  body?: string;
   assets?: GitHubAsset[];
 }
 
@@ -20,6 +23,9 @@ export interface UpdateCheckResult {
   latestVersion: string;
   updateAvailable: boolean;
   downloadUrl: string;
+  releaseNotes: string | null;
+  /** Present when a signed native `tauri-plugin-updater` artifact (`latest.json`) is available for 1-click install. */
+  nativeUpdate: Update | null;
 }
 
 function parseSemver(version: string): [number, number, number] {
@@ -34,6 +40,11 @@ function isNewerVersion(latest: string, current: string): boolean {
   if (lMaj !== cMaj) return lMaj > cMaj;
   if (lMin !== cMin) return lMin > cMin;
   return lPat > cPat;
+}
+
+function formatVersionTag(version: string): string {
+  const clean = version.trim();
+  return clean.startsWith("v") ? clean : `v${clean}`;
 }
 
 function pickPlatformDownloadUrl(release: GitHubReleaseResponse): string {
@@ -61,8 +72,32 @@ function pickPlatformDownloadUrl(release: GitHubReleaseResponse): string {
   return release.html_url || FALLBACK_DOWNLOAD_URL;
 }
 
+/**
+ * Checks for updates using Tauri's signed native updater (`latest.json`) first,
+ * falling back seamlessly to GitHub Releases metadata when `latest.json` isn't present.
+ */
 export async function checkForLatestRelease(): Promise<UpdateCheckResult> {
   const currentVersion = await getAppVersion();
+
+  // 1. Prefer native signed 1-click updater (`tauri-plugin-updater`).
+  try {
+    const native = await check();
+    if (native) {
+      return {
+        currentVersion,
+        latestVersion: formatVersionTag(native.version),
+        updateAvailable: true,
+        downloadUrl: `https://github.com/laurinscheuber/Klippr/releases/tag/${formatVersionTag(native.version)}`,
+        releaseNotes: native.body?.trim() || null,
+        nativeUpdate: native,
+      };
+    }
+  } catch (err) {
+    // Expected when `latest.json` isn't published yet on GitHub Releases; fall back cleanly.
+    console.info("[klippr] native updater endpoint unavailable, falling back to GitHub Releases API:", err);
+  }
+
+  // 2. Fallback: GitHub Releases latest API check.
   const response = await fetch(GITHUB_RELEASES_API, {
     headers: { Accept: "application/vnd.github+json" },
   });
@@ -81,5 +116,46 @@ export async function checkForLatestRelease(): Promise<UpdateCheckResult> {
     latestVersion: latestTag,
     updateAvailable,
     downloadUrl,
+    releaseNotes: release.body?.trim() || null,
+    nativeUpdate: null,
   };
+}
+
+/**
+ * Downloads, cryptographically verifies, installs the signed update in-place,
+ * and relaunches Klippr automatically.
+ */
+export async function installNativeUpdate(
+  update: Update,
+  onProgress: (percent: number | null, stage: "downloading" | "installing") => void,
+): Promise<void> {
+  let downloaded = 0;
+  let total = 0;
+
+  onProgress(0, "downloading");
+
+  await update.downloadAndInstall((event: DownloadEvent) => {
+    switch (event.event) {
+      case "Started":
+        total = event.data.contentLength ?? 0;
+        downloaded = 0;
+        onProgress(total > 0 ? 0 : null, "downloading");
+        break;
+      case "Progress":
+        downloaded += event.data.chunkLength;
+        if (total > 0) {
+          const pct = Math.min(99, Math.round((downloaded / total) * 100));
+          onProgress(pct, "downloading");
+        } else {
+          onProgress(null, "downloading");
+        }
+        break;
+      case "Finished":
+        onProgress(100, "installing");
+        break;
+    }
+  });
+
+  onProgress(100, "installing");
+  await relaunch();
 }

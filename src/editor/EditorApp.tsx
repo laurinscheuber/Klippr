@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import {
@@ -35,6 +36,7 @@ import {
 } from "../lib/ipc";
 import {
   checkForLatestRelease,
+  installNativeUpdate,
   type UpdateCheckResult,
 } from "../lib/updater";
 import { useHistory } from "../hooks/useHistory";
@@ -76,6 +78,7 @@ import { StatusBar } from "./StatusBar";
 import { StyleBar, type CropAspectRatio } from "./StyleBar";
 import { Toast, type ToastMessage } from "./Toast";
 import { Toolbar } from "./Toolbar";
+import { UpdateModal, type UpdateInstallState } from "./UpdateModal";
 
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 
@@ -164,12 +167,20 @@ export const EditorApp: React.FC = () => {
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [ocrText, setOcrText] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState<string>("0.4.0");
+  const [appVersion, setAppVersion] = useState<string>("0.4.1");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
     null,
   );
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+  const [updateInstallState, setUpdateInstallState] =
+    useState<UpdateInstallState>({
+      active: false,
+      percent: null,
+      stage: "downloading",
+      error: null,
+    });
 
   const [activeTool, setActiveTool] = useState<ToolType>("arrow");
   const [color, setColor] = useState<string>(COLOR_SWATCHES[0].value);
@@ -366,12 +377,35 @@ export const EditorApp: React.FC = () => {
       try {
         const result = await checkForLatestRelease();
         setUpdateResult(result);
-        if (result.updateAvailable || interactive) {
+        if (result.updateAvailable) {
+          // Signed in-app update: show our native 1-click UpdateModal with progress bar!
+          if (result.nativeUpdate) {
+            setUpdateInstallState({
+              active: false,
+              percent: null,
+              stage: "downloading",
+              error: null,
+            });
+            setIsUpdateModalOpen(true);
+            const win = getCurrentWindow();
+            void win.unminimize().catch(() => {});
+            void win.show().catch(() => {});
+            void win.setFocus().catch(() => {});
+          } else {
+            // Fallback when latest.json isn't published yet: prompt download dialog.
+            await promptUpdateDialog({
+              currentVersion: result.currentVersion,
+              latestVersion: result.latestVersion,
+              downloadUrl: result.downloadUrl,
+              isUpToDate: false,
+            });
+          }
+        } else if (interactive) {
           await promptUpdateDialog({
             currentVersion: result.currentVersion,
             latestVersion: result.latestVersion,
             downloadUrl: result.downloadUrl,
-            isUpToDate: !result.updateAvailable,
+            isUpToDate: true,
           });
         }
       } catch (err) {
@@ -386,12 +420,50 @@ export const EditorApp: React.FC = () => {
     [showToast],
   );
 
+  const handleInstallNativeUpdate = useCallback(async () => {
+    const native = updateResult?.nativeUpdate;
+    if (!native || updateInstallState.active) return;
+
+    setIsSettingsOpen(false);
+    setIsUpdateModalOpen(true);
+    setUpdateInstallState({
+      active: true,
+      percent: 0,
+      stage: "downloading",
+      error: null,
+    });
+
+    try {
+      await installNativeUpdate(native, (percent, stage) => {
+        setUpdateInstallState({
+          active: true,
+          percent,
+          stage,
+          error: null,
+        });
+      });
+    } catch (err) {
+      console.error("[klippr] in-app update install failed:", err);
+      setUpdateInstallState({
+        active: false,
+        percent: null,
+        stage: "downloading",
+        error:
+          typeof err === "string"
+            ? err
+            : err instanceof Error
+              ? err.message
+              : "Update installation failed. You can download it manually from the release page.",
+      });
+    }
+  }, [updateInstallState.active, updateResult]);
+
   useEffect(() => {
     let mounted = true;
     const unlisteners: Array<() => void> = [];
 
     const init = async () => {
-      const version = await getAppVersion().catch(() => "0.4.0");
+      const version = await getAppVersion().catch(() => "0.4.1");
       if (mounted) {
         setAppVersion(version);
       }
@@ -1066,7 +1138,7 @@ export const EditorApp: React.FC = () => {
       const isMod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
 
-      if (isOnboardingOpen || ocrText !== null) {
+      if (isOnboardingOpen || isUpdateModalOpen || ocrText !== null) {
         return;
       }
 
@@ -1216,6 +1288,7 @@ export const EditorApp: React.FC = () => {
     isEditingText,
     isOnboardingOpen,
     isSettingsOpen,
+    isUpdateModalOpen,
     ocrText,
     redo,
     selectedId,
@@ -1452,7 +1525,9 @@ export const EditorApp: React.FC = () => {
         appVersion={appVersion}
         updateResult={updateResult}
         isCheckingUpdates={isCheckingUpdates}
+        isInstallingUpdate={updateInstallState.active}
         onCheckUpdates={() => void runUpdateCheck(true)}
+        onInstallUpdate={() => void handleInstallNativeUpdate()}
         onDownloadUpdate={(url) => {
           void openExternalUrl(url).catch((err) => {
             console.error("[klippr] open_external_url failed:", err);
@@ -1467,6 +1542,20 @@ export const EditorApp: React.FC = () => {
           setIsOnboardingOpen(true);
         }}
         onClose={() => setIsSettingsOpen(false)}
+      />
+
+      <UpdateModal
+        isOpen={isUpdateModalOpen}
+        updateResult={updateResult}
+        installState={updateInstallState}
+        onInstallNow={() => void handleInstallNativeUpdate()}
+        onDownloadManual={(url) => {
+          void openExternalUrl(url).catch((err) => {
+            console.error("[klippr] open_external_url failed:", err);
+            showToast("Failed to open download URL", "error");
+          });
+        }}
+        onClose={() => setIsUpdateModalOpen(false)}
       />
 
       <OnboardingModal

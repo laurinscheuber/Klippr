@@ -6,6 +6,7 @@ dist/
 dist-ssr/
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/tauri.updater.conf.json
 
 # Logs
 *.log

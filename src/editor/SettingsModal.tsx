@@ -30,7 +30,9 @@ interface SettingsModalProps {
   appVersion: string;
   updateResult: UpdateCheckResult | null;
   isCheckingUpdates: boolean;
+  isInstallingUpdate: boolean;
   onCheckUpdates: () => void;
+  onInstallUpdate: () => void;
   onDownloadUpdate: (url: string) => void;
   onUpdate: (patch: Partial<AppSettings>) => Promise<string | null>;
   onOpenFolder: () => void;
@@ -130,7 +132,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   appVersion,
   updateResult,
   isCheckingUpdates,
+  isInstallingUpdate,
   onCheckUpdates,
+  onInstallUpdate,
   onDownloadUpdate,
   onUpdate,
   onOpenFolder,
@@ -545,14 +549,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {updateResult?.updateAvailable ? (
-                  <button
-                    type="button"
-                    onClick={() => onDownloadUpdate(updateResult.downloadUrl)}
-                    className="klippr-press flex h-7 items-center gap-1.5 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-600 dark:text-zinc-950 dark:hover:bg-emerald-400"
-                  >
-                    <ArrowDownToLine className="h-3.5 w-3.5" />
-                    <span>Download</span>
-                  </button>
+                  updateResult.nativeUpdate ? (
+                    <button
+                      type="button"
+                      disabled={isInstallingUpdate}
+                      onClick={onInstallUpdate}
+                      className="klippr-press flex h-7 items-center gap-1.5 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-600 disabled:opacity-50 dark:text-zinc-950 dark:hover:bg-emerald-400"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${isInstallingUpdate ? "animate-spin" : ""}`}
+                      />
+                      <span>
+                        {isInstallingUpdate ? "Updating…" : "Install & Restart"}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onDownloadUpdate(updateResult.downloadUrl)}
+                      className="klippr-press flex h-7 items-center gap-1.5 rounded-lg bg-emerald-500 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-600 dark:text-zinc-950 dark:hover:bg-emerald-400"
+                    >
+                      <ArrowDownToLine className="h-3.5 w-3.5" />
+                      <span>Download</span>
+                    </button>
+                  )
                 ) : (
                   <button
                     type="button"
